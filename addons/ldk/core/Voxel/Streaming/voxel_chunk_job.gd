@@ -19,9 +19,10 @@ func generate(generator: VoxelGenerator) -> void:
 
 
 func mesh(
-	center: VoxelChunkData, neighbors: Array[VoxelChunkData], catalog: VoxelCatalog
+	center: VoxelChunkData, neighbors: Array[VoxelChunkData], catalog: VoxelCatalog,
+	orientations: Array[PackedByteArray]
 ) -> void:
 	var started := Time.get_ticks_usec()
 	if not cancel.is_cancelled():
-		geometry = VoxelChunkMesher.new().build(center, neighbors, catalog, cancel)
+		geometry = VoxelChunkMesher.new().build(center, neighbors, catalog, cancel, true, orientations)
 	elapsed_usec = Time.get_ticks_usec() - started

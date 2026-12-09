@@ -8,6 +8,8 @@ const ConstructionConfig = preload("res://addons/ldk/core/Voxel/Targeting/voxel_
 var valid := false
 var can_place := false
 var out_of_range := false
+var obstructed := false
+var contact_target := false
 var cell: Vector3i
 var adjacent: Vector3i
 var face: Vector3i
@@ -46,6 +48,8 @@ func clear() -> void:
 	valid = false
 	can_place = false
 	out_of_range = false
+	obstructed = false
+	contact_target = false
 	prop_valid = false
 	placement_face = Vector3i.ZERO
 
@@ -124,12 +128,9 @@ func pick_layer(
 	layer: int, config: ConstructionConfig
 ) -> void:
 	clear()
-	var height := float(layer) + config.cursor_plane_height
-	var local_direction := world.global_basis.inverse() * direction
-	var hit: Variant = Plane(Vector3.UP, height).intersects_ray(world.to_local(origin), local_direction)
-	if hit == null:
+	local_point = project_to_layer(world, origin, direction, float(layer) + config.cursor_plane_height)
+	if not local_point.is_finite():
 		return
-	local_point = hit
 	adjacent = Vector3i(floori(local_point.x), layer, floori(local_point.z))
 	var center := world.to_global(Vector3(adjacent) + Vector3.ONE * 0.5)
 	distance = feet.distance_to(center)
@@ -141,6 +142,15 @@ func pick_layer(
 		out_of_range = true
 
 
+static func project_to_layer(world: VoxelWorld, origin: Vector3, direction: Vector3, height: float) -> Vector3:
+	var local_origin := world.to_local(origin)
+	var local_direction := world.global_basis.inverse() * direction
+	if absf(local_direction.y) <= OFFSET:
+		return Vector3.INF
+	var depth := (height - local_origin.y) / local_direction.y
+	return local_origin + local_direction * depth if depth >= 0.0 else Vector3.INF
+
+
 func placement_clear(space: PhysicsDirectSpaceState3D, world: VoxelWorld, destination: Vector3i) -> bool:
 	if _placement_query.collision_mask == 0:
 		return true
@@ -150,13 +160,24 @@ func placement_clear(space: PhysicsDirectSpaceState3D, world: VoxelWorld, destin
 	return space.intersect_shape(_placement_query, 1).is_empty()
 
 
+func placement_path_clear(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> bool:
+	_ray.collision_mask = _interaction_mask
+	_ray.from = from
+	_ray.to = to
+	return space.intersect_ray(_ray).is_empty()
+
+
 func pick(
 	space: PhysicsDirectSpaceState3D, world: VoxelWorld, origin: Vector3, direction: Vector3,
 	actor: Vector3, config: VoxelTargetingConfig, hidden: Callable,
-	props: VoxelPropView = null, ray_length := 0.0
+	props: VoxelPropView = null, ray_length := 0.0, contact_mining := false
 ) -> void:
+	var previous_cell := cell
+	var previous_face := face
 	var previous_placement := placement_face if valid else Vector3i.ZERO
 	clear()
+	var feet := actor - Vector3.UP * config.interaction_height
+	var actor_cell := Vector3i((world.to_local(feet) + Vector3.UP * 0.025).floor())
 	# Pick what the camera sees first, then evaluate interaction reach from the actor.
 	var limit := ray_length if ray_length > 0.0 else origin.distance_to(actor) + config.reach
 	var prop := {}
@@ -195,18 +216,27 @@ func pick(
 	while travel <= length:
 		var block := world.block_at(struck)
 		if block != null and world.is_chunk_ready(VoxelChunkData.chunk_of(struck)):
-			if not hidden.is_valid() or not hidden.call(struck):
+			var is_cut := hidden.is_valid() and bool(hidden.call(struck))
+			if not is_cut or (contact_mining and _is_adjacent(struck, actor_cell)):
+				var hit := false
+				whole_block = false
 				if block.cube and (block.solid_cube or config.select_non_solid) and entered_face != Vector3.ZERO:
 					normal = entered_face
 					local_point = start + along * travel
-					whole_block = false
-					_select(space, world, origin, actor, config, struck, previous_placement)
-					return
-				if block.visual != null and (block.collision != null or config.select_non_solid):
+					hit = true
+				elif block.visual != null and (block.collision != null or config.select_non_solid):
 					var model := block.visual_for(world.connections_at(struck, block))
-					if _model_hit(model, struck, start, end, along):
-						whole_block = true
-						_select(space, world, origin, actor, config, struck, previous_placement)
+					hit = _model_hit(model, struck, start, end, along)
+					whole_block = hit
+				if hit:
+					if not is_cut:
+						var same_face := struck == previous_cell and _face_from_normal(normal) == previous_face
+						var prior := previous_placement if same_face else Vector3i.ZERO
+						_select(space, world, origin, actor, config, struck, prior, props,
+							actor_cell, contact_mining)
+						return
+					var point := world.to_global(local_point + along * 0.02)
+					if _try_cut_contact(space, world, actor, point, config.reach, struck):
 						return
 		var move_axis := next_crossing.min_axis_index()
 		travel = next_crossing[move_axis]
@@ -220,34 +250,83 @@ func pick(
 		entered_face = Vector3.ZERO
 		entered_face[move_axis] = -step[move_axis]
 	if not prop.is_empty():
-		_select_prop(space, props, prop, actor, origin + direction * limit, config.reach)
+		_select_prop(space, props, prop.support, actor, origin + direction * limit, config.reach)
+
+
+func _contact_ray(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> Dictionary:
+	_ray.collision_mask = _interaction_mask
+	_ray.from = from
+	_ray.to = to
+	return space.intersect_ray(_ray)
+
+
+static func _contact_cell(world: VoxelWorld, hit: Dictionary) -> Vector3i:
+	return Vector3i(world.to_local(Vector3(hit.position) - Vector3(hit.normal) * 0.01).floor())
+
+
+func _set_contact(world: VoxelWorld, hit: Dictionary, struck: Vector3i, actor: Vector3, reach: float) -> bool:
+	var hit_point: Vector3 = hit.position
+	var hit_distance := actor.distance_to(hit_point)
+	if hit_distance > reach + OFFSET or not world.is_chunk_ready(VoxelChunkData.chunk_of(struck)) or (
+		world.block_at(struck) == null
+	):
+		return false
+	cell = struck
+	local_point = world.to_local(hit_point)
+	normal = (world.global_basis.transposed() * Vector3(hit.normal)).normalized()
+	face = _face_from_normal(normal)
+	distance = hit_distance
+	valid = true
+	contact_target = true
+	whole_block = false
+	return true
+
+
+static func _is_adjacent(struck: Vector3i, actor_cell: Vector3i) -> bool:
+	var offset := struck - actor_cell
+	return offset.y >= 0 and offset.y <= 2 and absi(offset.x) + absi(offset.z) <= 1
+
+
+static func _terrain_hit(world: VoxelWorld, hit: Dictionary) -> bool:
+	var body := hit.get("collider") as StaticBody3D
+	var chunk := body.get_parent() as VoxelChunkView if body != null else null
+	return chunk != null and chunk.get_parent() == world
+
+
+func _try_cut_contact(
+	space: PhysicsDirectSpaceState3D, world: VoxelWorld, actor: Vector3,
+	point: Vector3, reach: float, struck: Vector3i
+) -> bool:
+	var hit := _contact_ray(space, actor, point)
+	return _terrain_hit(world, hit) and _contact_cell(world, hit) == struck and _set_contact(world, hit, struck, actor, reach)
 
 
 func _select_prop(
-	space: PhysicsDirectSpaceState3D, props: VoxelPropView, hit: Dictionary,
-	actor: Vector3, point: Vector3, reach: float
-) -> void:
-	var definition := props.definition_at(hit.support)
+	space: PhysicsDirectSpaceState3D, props: VoxelPropView, support: Vector3i,
+	actor: Vector3, point: Vector3, reach: float, report_obstruction := true
+) -> bool:
+	var definition := props.definition_at(support)
 	if definition == null or definition.breakable == null:
-		return
+		return false
 	distance = actor.distance_to(point)
-	if distance > reach + OFFSET:
-		cell = hit.support
-		face = Vector3i.UP
-		local_point = Vector3(cell) + Vector3(0.5, 1.0, 0.5)
+	if distance <= reach + OFFSET:
+		_ray.collision_mask = _interaction_mask
+		_ray.from = actor
+		_ray.to = point
+		var obstruction := space.intersect_ray(_ray)
+		if obstruction.is_empty() or props.owns_collider(support, obstruction.collider as Node):
+			prop_support = support
+			prop_valid = true
+			return true
+		if not report_obstruction:
+			return false
+		obstructed = true
+	else:
 		out_of_range = true
-		return
-	_ray.collision_mask = _interaction_mask
-	_ray.from = actor
-	_ray.to = point
-	var obstruction := space.intersect_ray(_ray)
-	var root: Node3D = hit.root
-	if not obstruction.is_empty():
-		var body := obstruction.collider as Node
-		if root == null or body == null or (body != root and not root.is_ancestor_of(body)):
-			return
-	prop_support = hit.support
-	prop_valid = true
+	cell = support
+	face = Vector3i.UP
+	local_point = Vector3(support) + Vector3(0.5, 1.0, 0.5)
+	return true
 
 
 func _model_hit(model: VoxelModel, struck: Vector3i, start: Vector3, end: Vector3, along: Vector3) -> bool:
@@ -273,20 +352,31 @@ func _model_hit(model: VoxelModel, struck: Vector3i, start: Vector3, end: Vector
 	return nearest < INF
 
 
-func _select(
-	space: PhysicsDirectSpaceState3D, world: VoxelWorld, origin: Vector3, actor: Vector3,
-	config: VoxelTargetingConfig, struck: Vector3i, previous_placement: Vector3i
-) -> void:
-	var point := world.to_global(local_point)
-	distance = actor.distance_to(point)
-	var axis := normal.abs().max_axis_index()
-	if is_equal_approx(absf(normal.y), absf(normal[axis])):
+static func _face_from_normal(surface_normal: Vector3) -> Vector3i:
+	var axis := surface_normal.abs().max_axis_index()
+	if is_equal_approx(absf(surface_normal.y), absf(surface_normal[axis])):
 		axis = Vector3.AXIS_Y
 	var hit_face := Vector3i.ZERO
-	hit_face[axis] = int(signf(normal[axis]))
+	hit_face[axis] = int(signf(surface_normal[axis]))
+	return hit_face
+
+
+func _select(
+	space: PhysicsDirectSpaceState3D, world: VoxelWorld, origin: Vector3, actor: Vector3,
+	config: VoxelTargetingConfig, struck: Vector3i, previous_placement: Vector3i, props: VoxelPropView,
+	actor_cell: Vector3i, contact_mining: bool
+) -> void:
+	var hit_face := _face_from_normal(normal)
+	if hit_face == Vector3i.UP and props != null and _prop_mask != 0:
+		# Aim just above the support so the interaction ray ends outside the terrain collider.
+		var prop_base := world.to_global(Vector3(struck) + Vector3(0.5, 1.02, 0.5))
+		if _select_prop(space, props, struck, actor, prop_base, config.reach, false):
+			return
+	cell = struck
+	face = hit_face
+	var point := world.to_global(local_point)
+	distance = actor.distance_to(point)
 	if distance > config.reach + OFFSET:
-		cell = struck
-		face = hit_face
 		out_of_range = true
 		return
 	if _prop_mask != 0:
@@ -294,6 +384,7 @@ func _select(
 		_ray.from = origin
 		_ray.to = point
 		if not space.intersect_ray(_ray).is_empty():
+			obstructed = true
 			return
 	# The camera can see through the cutaway. Interaction still respects physical obstacles.
 	_ray.collision_mask = _interaction_mask
@@ -301,14 +392,14 @@ func _select(
 	_ray.to = point
 	var obstruction := space.intersect_ray(_ray)
 	if not obstruction.is_empty():
-		var inward: Vector3 = obstruction.position - obstruction.normal * 0.01
-		var blocked_cell := Vector3i(world.to_local(inward).floor())
+		var blocked_cell := _contact_cell(world, obstruction)
 		if blocked_cell != struck and Vector3(obstruction.position).distance_squared_to(point) >= 0.0004:
+			if (contact_mining and _is_adjacent(blocked_cell, actor_cell) and _terrain_hit(world, obstruction)
+				and _set_contact(world, obstruction, blocked_cell, actor, config.reach)):
+				return
+			obstructed = true
 			return
-	var previous := previous_placement if cell == struck and face == hit_face else Vector3i.ZERO
-	cell = struck
-	face = hit_face
-	placement_face = placement_face_at(face, local_point - Vector3(cell), previous, config)
+	placement_face = placement_face_at(face, local_point - Vector3(cell), previous_placement, config)
 	adjacent = cell + placement_face
 	if config.place_over_side_neighbor and face == Vector3i.UP and placement_face.y == 0:
 		var neighbor := world.block_at(adjacent)

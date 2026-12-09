@@ -3,6 +3,7 @@ extends Node3D
 ## Coordinates streaming, worker lifetimes, edits and main-thread presentation.
 
 signal blocks_changed(cells: Array[Vector3i])
+signal block_rotated(cell: Vector3i)
 signal chunk_ready(coord: Vector3i)
 signal chunk_unloaded(coord: Vector3i)
 signal prop_planted(support: Vector3i, entity_id: StringName)
@@ -22,6 +23,8 @@ signal persistence_changed(coord: Vector3i)
 @export_range(1, 8) var worker_limit := 3
 ## Número máximo de malhas de chunks aplicadas por quadro. Valores maiores exibem o terreno mais rápido e podem pesar em cada quadro.
 @export_range(1, 8) var mesh_commits_per_frame := 2
+
+var replacement_allowed: Callable
 
 var _generator: VoxelGenerator
 var _catalog: VoxelCatalog
@@ -64,7 +67,7 @@ func get_block(cell: Vector3i) -> int:
 
 func block_at(cell: Vector3i) -> VoxelCatalog.BakedBlock:
 	var id := get_block(cell)
-	return _catalog.block(id) if _catalog != null and id > 0 else null
+	return _catalog.block(id, orientation_at(cell)) if _catalog != null and id > 0 else null
 
 
 func block_definition_at(cell: Vector3i) -> VoxelBlock:
@@ -138,8 +141,59 @@ func get_block_key(cell: Vector3i) -> StringName:
 	return _catalog.key_for(get_block(cell)) if _catalog != null else &""
 
 
-func set_block_key(cell: Vector3i, key: StringName) -> bool:
-	return _catalog != null and set_block(cell, _catalog.id_for(key))
+func set_block_key(cell: Vector3i, key: StringName, turns := 0) -> bool:
+	if _catalog == null:
+		return false
+	var edits: Dictionary[Vector3i, int] = {cell: _catalog.id_for(key)}
+	return _apply_blocks(edits, false, turns & 3)
+
+
+func orientation_at(cell: Vector3i) -> int:
+	return _data.orientation_at(cell)
+
+
+func rotate_block(cell: Vector3i) -> bool:
+	return set_block_orientation(cell, orientation_at(cell) + 1)
+
+
+func set_block_orientation(cell: Vector3i, turns: int) -> bool:
+	var definition := block_definition_at(cell)
+	var coord := VoxelChunkData.chunk_of(cell)
+	if definition == null or definition.rotatable == null or not can_edit(cell) or not is_chunk_ready(coord):
+		return false
+	turns &= 3
+	if orientation_at(cell) == turns:
+		return true
+	_store_orientation(cell, turns)
+	var dirty: Dictionary[Vector3i, bool] = {}
+	_mark_mesh_neighborhood(cell, dirty)
+	_invalidate_meshes(dirty)
+	persistence_changed.emit(coord)
+	block_rotated.emit(cell)
+	return true
+
+
+func is_conveyor_at(cell: Vector3i) -> bool:
+	return _catalog != null and _catalog.conveyor_ids.has(get_block(cell))
+
+
+func transport_cells(coord: Vector3i) -> Array[Vector3i]:
+	var cells: Array[Vector3i] = []
+	var chunk := _data.get_chunk(coord)
+	if chunk == null:
+		return cells
+	for id in _catalog.conveyor_ids:
+		if not chunk.contains_id(id):
+			continue
+		for index in VoxelChunkData.VOLUME:
+			if _catalog.conveyor_ids.has(chunk.id_at(index)):
+				cells.append(coord * VoxelChunkData.SIZE + VoxelChunkData.local_from_index(index))
+		break
+	return cells
+
+
+func _store_orientation(cell: Vector3i, turns: int) -> void:
+	_data.set_orientation(cell, turns)
 
 
 func export_block_edits() -> Dictionary[Vector3i, StringName]:
@@ -195,7 +249,7 @@ func persistent_component_states(cell: Vector3i) -> Dictionary:
 ## Persist plain data for a block or a prop's occupied cell, above its support. Null removes the state.
 func set_persistent_component_state(cell: Vector3i, id: StringName, value: Variant) -> bool:
 	id = ContentRegistry.normalize_id(id)
-	if ContentRegistry.namespace_of(id).is_empty() or not can_edit(cell) or not VoxelWorldData.is_persistent_value(value):
+	if id == Rotatable.STATE_ID or ContentRegistry.namespace_of(id).is_empty() or not can_edit(cell) or not VoxelWorldData.is_persistent_value(value):
 		return false
 	var owned: Variant = value.duplicate(true) if value is Dictionary or value is Array else value
 	if _data.set_component_state(cell, id, owned):
@@ -251,12 +305,18 @@ func set_blocks(edits: Dictionary[Vector3i, int]) -> bool:
 	return _apply_blocks(edits, false)
 
 
-func _apply_blocks(edits: Dictionary[Vector3i, int], preserve_equal: bool) -> bool:
+func _apply_blocks(edits: Dictionary[Vector3i, int], preserve_equal: bool, turns := 0) -> bool:
 	if _catalog == null:
 		return false
 	for cell in edits:
-		if not can_edit(cell) or not _catalog.has_id(edits[cell]):
+		var id := edits[cell]
+		if not can_edit(cell) or not _catalog.has_id(id):
 			return false
+		if turns != 0 and (id <= 0 or _catalog.definition(id).rotatable == null):
+			return false
+		if not preserve_equal and replacement_allowed.is_valid() and get_block(cell) != id:
+			if not replacement_allowed.call(cell):
+				return false
 	var persistence_dirty: Dictionary[Vector3i, bool] = {}
 	for cell in edits:
 		var coord := VoxelChunkData.chunk_of(cell)
@@ -271,27 +331,37 @@ func _apply_blocks(edits: Dictionary[Vector3i, int], preserve_equal: bool) -> bo
 	for cell in changed:
 		_active.clear(cell)
 		var coord := VoxelChunkData.chunk_of(cell)
-		var local := VoxelChunkData.local_of(cell)
 		if not preserve_equal:
 			_data.clear_component_states(cell)
+			if turns != 0:
+				_store_orientation(cell, turns)
 		persistence_dirty[coord] = true
-		dirty[coord] = true
-		for side in 6:
-			var direction := VoxelChunkData.DIRECTIONS[side]
-			var offset := local + direction
-			if offset != VoxelChunkData.local_of(offset):
-				dirty[coord + direction] = true
-	for coord in dirty:
-		if _wanted.has(coord):
-			_wanted[coord] += 1
-			if _meshing.has(coord):
-				_meshing[coord].cancel.cancel()
+		_mark_mesh_neighborhood(cell, dirty)
+	_invalidate_meshes(dirty)
 	if not changed.is_empty():
 		blocks_changed.emit(changed)
 	if not preserve_equal:
 		for coord in persistence_dirty:
 			persistence_changed.emit(coord)
 	return true
+
+
+func _mark_mesh_neighborhood(cell: Vector3i, dirty: Dictionary[Vector3i, bool]) -> void:
+	var coord := VoxelChunkData.chunk_of(cell)
+	var local := VoxelChunkData.local_of(cell)
+	dirty[coord] = true
+	for direction in VoxelChunkData.DIRECTIONS:
+		var offset := local + direction
+		if offset != VoxelChunkData.local_of(offset):
+			dirty[coord + direction] = true
+
+
+func _invalidate_meshes(dirty: Dictionary[Vector3i, bool]) -> void:
+	for coord in dirty:
+		if _wanted.has(coord):
+			_wanted[coord] += 1
+			if _meshing.has(coord):
+				_meshing[coord].cancel.cancel()
 
 
 func interact(cell: Vector3i) -> bool:
@@ -461,7 +531,15 @@ func _dispatch_jobs() -> void:
 			var job := VoxelChunkJob.new()
 			job.coord = coord
 			job.revision = _wanted[coord]
-			job.task_id = WorkerThreadPool.add_task(job.mesh.bind(center, neighbors, _catalog))
+			var orientations: Array[PackedByteArray] = [_data.orientation_snapshot(coord)]
+			var rotated := not orientations[0].is_empty()
+			for direction in VoxelChunkData.DIRECTIONS:
+				var adjacent := _data.orientation_snapshot(coord + direction)
+				orientations.append(adjacent)
+				rotated = rotated or not adjacent.is_empty()
+			if not rotated:
+				orientations.clear()
+			job.task_id = WorkerThreadPool.add_task(job.mesh.bind(center, neighbors, _catalog, orientations))
 			_meshing[coord] = job
 			capacity -= 1
 			if capacity <= 0:

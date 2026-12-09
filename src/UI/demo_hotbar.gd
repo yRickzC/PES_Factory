@@ -49,6 +49,11 @@ func set_inventory_open(open: bool) -> void:
 		button.focus_mode = Control.FOCUS_ALL if open else Control.FOCUS_NONE
 
 
+func set_loadout(loadout: PlayerLoadout) -> void:
+	for button in _buttons:
+		button.loadout = loadout
+
+
 func handle_shortcut(event: InputEvent) -> bool:
 	if _selection.size() == 0:
 		return false

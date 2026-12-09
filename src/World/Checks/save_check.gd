@@ -7,6 +7,8 @@ const GAME := "res://src/World/demo.tscn"
 const SELECTOR := "res://src/UI/Menu/world_selection.tscn"
 const EXPECTED := "user://save-check.dat"
 const SEED := 1729
+const AUTOSAVE_HOUR := 15.5
+const FINAL_HOUR := 2.25
 const STONE := &"core:stone"
 const FLOWER := &"core:flower_gold"
 const MACHINE := &"check:machine"
@@ -57,6 +59,7 @@ func _write() -> void:
 	var demo = current_scene
 	demo.set_physics_process(false)
 	demo._player.set_physics_process(false)
+	demo._environment_view.set_process(false)
 	var spawn: Vector3 = demo._player.global_position
 	var origin := Vector3i(spawn.floor())
 	var chunk := VoxelChunkData.chunk_of(origin)
@@ -101,8 +104,21 @@ func _write() -> void:
 		return
 
 	demo.world_definition.autosave_interval = 0.05
+	demo._environment_view.set_time_of_day(AUTOSAVE_HOUR)
 	demo._player.global_position = spawn
 	demo._player.hp = 43
+	var loadout: PlayerLoadout = demo._loadout
+	var inventory: SlotInventory = demo._inventory
+	var helmet := demo._items.find(&"core:stone_helmet") as InventoryItem
+	var module := demo._items.find(&"core:bumble_core") as InventoryItem
+	_expect(inventory.add(helmet, 1) == 1 and inventory.add(module, 1) == 1, "itens de equipamento registrados")
+	var module_slot := _slot_of(inventory, &"core:bumble_core")
+	_expect(not loadout.install_from(inventory, module_slot, module, Vector2i(5, 4))
+		and inventory.item_at(module_slot) == module, "módulo fora da grade preserva o item na bolsa")
+	_expect(loadout.install_from(inventory, _slot_of(inventory, &"core:stone_helmet"),
+		helmet, PlayerLoadout.armor_anchor(LoadoutEquipment.Category.HELMET)), "capacete no slot específico")
+	_expect(loadout.install_from(inventory, module_slot, module, Vector2i.ZERO), "instala módulo de 2×2")
+	_expect(not loadout.can_place(module, Vector2i.ONE), "rejeita sobreposição entre módulos")
 	demo._hotbar.select(6)
 	_expect(demo._crafting.enqueue(&"core:slab", 2) and demo._crafting.enqueue(&"core:fence"), "duas ordens de crafting")
 	demo._crafting.advance(0.85)
@@ -110,7 +126,10 @@ func _write() -> void:
 		return
 	demo.world_definition.autosave_interval = 0.0
 	var previous: Dictionary = demo._snapshot_player()
-	demo._player.hp = 31
+	demo._environment_view.set_time_of_day(FINAL_HOUR)
+	_expect(loadout.move(Vector2i.ZERO, Vector2i.ONE, module), "reposiciona o módulo sobre parte da posição anterior")
+	demo._player.hp = 115
+	demo._player.mana = 108
 	demo._player.facing = Vector3.LEFT
 	_expect(demo._world.set_persistent_component_state(built, MACHINE, {"items": [FLOWER, 5]}), "edita estado após autosave")
 	var pig: Node3D = load("res://assets/core/Entities/pig.tscn").instantiate()
@@ -155,8 +174,12 @@ func _read(recovery: bool) -> void:
 	demo._wildlife.set_physics_process(false)
 	_expect(demo.active_world_seed == SEED, "seed restaurada")
 	_expect(demo._saves._commit.revision == (2 if recovery else 3), "revisão esperada")
+	var hour := AUTOSAVE_HOUR if recovery else FINAL_HOUR
+	_expect(is_equal_approx(demo._environment_view.get_time_of_day(), hour), "horário restaurado da revisão")
 	_expect(demo._snapshot_player() == expected["previous" if recovery else "current"],
-		"posição, direção, HP, slots, Hotbar, reserva e progresso da fila")
+		"posição, direção, HP, mana, equipamento, slots, Hotbar, reserva e progresso da fila")
+	_expect(demo._player.hp_limit() == 123 and demo._player.mana_limit() == 110,
+		"efeitos da armadura e do módulo aplicados ao reabrir")
 	_expect(demo._selected_item != null and demo._selected_item.id == &"core:pickaxe"
 		and demo._active_equipment() != null, "picareta ativa restaurada")
 	_expect(demo._wildlife.get_child_count() == 0, "porco temporário sem entrada persistente")
@@ -174,6 +197,18 @@ func _read(recovery: bool) -> void:
 	demo._crafting.advance(10.0)
 	_expect(demo._crafting.orders().is_empty() and demo._inventory.count_at(slab_slot) == before + 4,
 		"a fila continua e entrega exatamente o lote que falta")
+	var loadout: PlayerLoadout = demo._loadout
+	var inventory: SlotInventory = demo._inventory
+	var anchor := Vector2i.ZERO if recovery else Vector2i.ONE
+	var module := loadout.item_at(anchor)
+	for slot in inventory.size():
+		if inventory.item_at(slot) == null:
+			_expect(module != null and loadout.remove_to(inventory, slot, anchor, module)
+				and inventory.item_at(slot) == module and loadout.item_at(anchor) == null,
+				"devolve o módulo ao slot escolhido")
+			_expect(demo._player.hp_limit() == 108 and demo._player.mana_limit() == 100
+				and demo._player.hp <= 108 and demo._player.mana <= 100, "remove os bônus do módulo")
+			break
 	if not _failed:
 		print("OK: ", "recuperação da revisão anterior" if recovery else "reabertura e retomada da fila")
 		quit()
@@ -197,9 +232,12 @@ func _legacy() -> void:
 	await scene_changed
 	var demo = current_scene
 	_expect(demo._player.global_position == position and demo._inventory.count_at(0) == 3, "restaura entrega e jogador antigos")
+	_expect(is_equal_approx(demo._environment_view.get_time_of_day(), demo.world_definition.environment.start_hour),
+		"save sem horário usa a hora inicial do preset")
 	var coord := VoxelChunkData.chunk_of(hole)
 	var index := VoxelChunkData.index_of(VoxelChunkData.local_of(hole))
 	_expect(demo._world.export_persistent_chunk(coord).blocks.get(index) == VoxelCatalog.AIR_KEY, "restaura edição antiga")
+	demo._environment_view.set_time_of_day(FINAL_HOUR)
 	if not _expect(demo._save_and_exit().is_empty(), "salva e retorna ao menu principal"):
 		return
 	await scene_changed
@@ -209,6 +247,7 @@ func _legacy() -> void:
 	demo = current_scene
 	_expect(demo._saves._commit.get("revision", 0) == 1 and demo._inventory.count_at(0) == 3,
 		"reabre o save migrado sem repetir a entrega")
+	_expect(is_equal_approx(demo._environment_view.get_time_of_day(), FINAL_HOUR), "restaura o horário salvo ao sair pelo menu")
 	_expect(demo._world.export_persistent_chunk(coord).blocks.get(index) == VoxelCatalog.AIR_KEY,
 		"reabre a edição pelo novo formato")
 	if not _failed:

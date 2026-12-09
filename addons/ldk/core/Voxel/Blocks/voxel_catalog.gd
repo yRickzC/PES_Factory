@@ -3,9 +3,12 @@ extends RefCounted
 ## Registers shared Resources and bakes read-only data for meshing workers.
 
 class BakedBlock extends RefCounted:
+	const TOP_SIDE := 1 << 2 # VoxelChunkData.DIRECTIONS stores +Y at index 2.
+
 	var cube := false
 	var tiles := PackedByteArray()
 	var top_style := 0
+	var cube_turns := 0
 	var visual: VoxelModel
 	var slot := 0
 	var opaque_sides := 0
@@ -14,11 +17,15 @@ class BakedBlock extends RefCounted:
 	var solid_sides := 0
 	var collision: VoxelModel
 	var connection_group: StringName
+	var conveyor_speed := 0.0
 	var connected_visual: Dictionary[int, VoxelModel] = {}
 	var connected_collision: Dictionary[int, VoxelModel] = {}
 
 	func connects_to(neighbor: BakedBlock) -> bool:
 		return neighbor != null and not connection_group.is_empty() and connection_group == neighbor.connection_group
+
+	func supports_top() -> bool:
+		return (solid_sides & TOP_SIDE) != 0
 
 	func visual_for(connections: int) -> VoxelModel:
 		return connected_visual.get(connections, visual) if connections != 0 else visual
@@ -36,6 +43,8 @@ var _tile_indices: Dictionary
 var _keys: Dictionary[StringName, int] = {}
 var _definitions: Array[VoxelBlock] = []
 var _baked: Array[BakedBlock] = []
+var _rotations: Dictionary[int, Array] = {}
+var conveyor_ids := PackedInt32Array()
 var _top_styles := PackedByteArray([0, 0, 0, 0])
 var _top_style_offsets: Dictionary[PackedByteArray, int] = {}
 var _frozen := false
@@ -66,19 +75,38 @@ func register(definition: VoxelBlock) -> bool:
 		if ContentRegistry.namespace_of(key) != owner_namespace or key == main_key or _keys.has(key) or aliases.has(key):
 			return false
 		aliases[key] = true
-	var block := BakedBlock.new()
-	var turns := posmod(definition.quarter_turns, 4)
+	var id := _baked.size()
+	_keys[main_key] = id
+	for key in aliases:
+		_keys[key] = id
+	_definitions.append(definition)
 	var geometry := VoxelBlock.bake_geometry(definition.geometry)
+	_baked.append(_bake_block(definition, geometry, definition.quarter_turns & 3))
+	if definition.rotatable != null:
+		var rotations: Array[BakedBlock] = []
+		for turn in range(1, 4):
+			rotations.append(_bake_block(definition, geometry, (definition.quarter_turns + turn) & 3))
+		_rotations[id] = rotations
+	if definition.conveyor != null:
+		conveyor_ids.append(id)
+	return true
+
+
+func _bake_block(definition: VoxelBlock, geometry: VoxelGeometry, turns: int) -> BakedBlock:
+	var block := BakedBlock.new()
+	if definition.conveyor != null:
+		block.conveyor_speed = clampf(definition.conveyor.speed, 0.1, 16.0)
 	if geometry != null:
 		block.cube = geometry.cube
 		block.slot = geometry.material_slot
 		if geometry.cube:
+			block.cube_turns = turns if definition.rotatable != null else 0
 			block.tiles.resize(6)
 			for side in 6:
 				var tile := ContentRegistry.normalize_id(geometry.face_tiles[side])
 				block.tiles[_rotate_side(side, turns)] = _tile_indices.get(tile, 0)
 			if block.slot == 0:
-				block.top_style = _register_top_style(definition.geometry, block.tiles[2])
+				block.top_style = _register_top_style(definition.geometry, block.tiles[2], block.cube_turns)
 		elif geometry.model != null:
 			block.visual = _bake_model(geometry.model, turns)
 	var collider := definition.collision
@@ -104,13 +132,7 @@ func register(definition: VoxelBlock) -> bool:
 				block.connected_collision = block.connected_visual
 			else:
 				block.connected_collision = _bake_connections(block.collision, collision_arm)
-	var id := _baked.size()
-	_keys[main_key] = id
-	for key in aliases:
-		_keys[key] = id
-	_definitions.append(definition)
-	_baked.append(block)
-	return true
+	return block
 
 
 func freeze() -> void:
@@ -125,7 +147,7 @@ func top_styles_image() -> Image:
 	return Image.create_from_data(256, rows, false, Image.FORMAT_RGBA8, pixels)
 
 
-func _register_top_style(visual: VoxelVisual, base_layer: int) -> int:
+func _register_top_style(visual: VoxelVisual, base_layer: int, turns: int) -> int:
 	var angles := visual.top_rotation_angles & 15 if visual.randomize_top_rotation else 1
 	if angles == 0:
 		angles = 1
@@ -134,13 +156,13 @@ func _register_top_style(visual: VoxelVisual, base_layer: int) -> int:
 		var layer: int = _tile_indices.get(ContentRegistry.normalize_id(id), 0)
 		if layer != 0 and not layers.has(layer):
 			layers.append(layer)
-	if angles == 1 and layers.size() == 1:
+	if angles == 1 and layers.size() == 1 and turns == 0:
 		return 0
 	var packed_turns := 0
 	var turn_count := 0
 	for turn in 4:
 		if (angles & (1 << turn)) != 0:
-			packed_turns |= turn << (turn_count * 2)
+			packed_turns |= ((turn - turns) & 3) << (turn_count * 2)
 			turn_count += 1
 	var style := PackedByteArray([packed_turns, layers.size() - 1, turn_count, 0])
 	style.append_array(layers)
@@ -177,7 +199,10 @@ func resolve(key: StringName) -> int:
 	return id if id >= 0 else _keys.get(_missing_key, 0)
 
 
-func block(id: int) -> BakedBlock:
+func block(id: int, turns := 0) -> BakedBlock:
+	turns &= 3
+	if turns != 0 and _rotations.has(id):
+		return _rotations[id][turns - 1]
 	# Unregistered generator output is rendered as air.
 	return _baked[id] if has_id(id) else _baked[0]
 

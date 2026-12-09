@@ -1,0 +1,13 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ldk/core/Crafting/crafting_recipe.gd" id="recipe"]
+
+[resource]
+script = ExtResource("recipe")
+id = &"core:stone_chest"
+tag = &"core:equipment"
+description = "Encaixa no slot de peitoral. +16 de vida máxima."
+ingredients = Dictionary[StringName, int]({&"core:timber": 1, &"core:stone": 4})
+product = &"core:stone_chest"
+product_count = 1
+seconds = 1.5

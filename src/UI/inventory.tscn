@@ -3,6 +3,7 @@
 [ext_resource type="Script" path="res://src/UI/demo_inventory.gd" id="1_view"]
 [ext_resource type="Script" path="res://src/UI/demo_crafting.gd" id="2_crafting"]
 [ext_resource type="Script" path="res://src/UI/crafting_queue_view.gd" id="3_queue"]
+[ext_resource type="Script" path="res://src/UI/equipment_view.gd" id="4_equipment"]
 
 [sub_resource type="StyleBoxFlat" id="Style_panel"]
 content_margin_left = 16.0
@@ -76,6 +77,8 @@ bg_color = Color(0.91, 0.86, 0.72, 1)
 
 [sub_resource type="StyleBoxEmpty" id="Style_progress_track"]
 
+[sub_resource type="StyleBoxEmpty" id="Style_tab_body"]
+
 [sub_resource type="StyleBoxFlat" id="Style_progress_fill"]
 bg_color = Color(0.38, 0.68, 0.37, 1)
 
@@ -109,6 +112,13 @@ Button/styles/disabled = SubResource("Style_disabled")
 Label/colors/font_color = Color(0.18, 0.28, 0.31, 1)
 ProgressBar/styles/background = SubResource("Style_progress_track")
 ProgressBar/styles/fill = SubResource("Style_progress_fill")
+TabBar/colors/font_selected_color = Color(0.18, 0.28, 0.31, 1)
+TabBar/colors/font_unselected_color = Color(0.29, 0.32, 0.31, 1)
+TabBar/font_sizes/font_size = 11
+TabBar/styles/tab_focus = SubResource("Style_focus")
+TabBar/styles/tab_selected = SubResource("Style_active")
+TabBar/styles/tab_unselected = SubResource("Style_button")
+TabBar/styles/tab_hovered = SubResource("Style_hover")
 TabContainer/colors/font_selected_color = Color(0.18, 0.28, 0.31, 1)
 TabContainer/colors/font_unselected_color = Color(0.29, 0.32, 0.31, 1)
 TabContainer/font_sizes/font_size = 11
@@ -174,17 +184,17 @@ theme_override_font_sizes/font_size = 19
 text = "Inventário"
 vertical_alignment = 1
 
-[node name="CraftTitle" type="Label" parent="Screen/Dialog/Center/Panel/Column/Header"]
+[node name="InventoryTabBar" type="TabBar" parent="Screen/Dialog/Center/Panel/Column/Header"]
+unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 15
-text = "Fabricação à mão"
-vertical_alignment = 1
+size_flags_vertical = 4
+focus_mode = 2
 
 [node name="Close" type="Button" parent="Screen/Dialog/Center/Panel/Column/Header"]
 unique_name_in_owner = true
 layout_mode = 2
-tooltip_text = "Fechar inventário (I)"
+tooltip_text = "Fechar inventário"
 text = "×"
 
 [node name="Body" type="HBoxContainer" parent="Screen/Dialog/Center/Panel/Column"]
@@ -218,29 +228,35 @@ clip_text = true
 text_overrun_behavior = 3
 text = "Tab ou setas para escolher um slot"
 
-[node name="Crafting" type="VBoxContainer" parent="Screen/Dialog/Center/Panel/Column/Body"]
+[node name="InventoryTabs" type="TabContainer" parent="Screen/Dialog/Center/Panel/Column/Body"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("Style_tab_body")
+tabs_visible = false
+
+[node name="Crafting" type="VBoxContainer" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs"]
+unique_name_in_owner = true
+layout_mode = 2
 theme_override_constants/separation = 5
 script = ExtResource("2_crafting")
 
-[node name="RecipeTabs" type="TabContainer" parent="Screen/Dialog/Center/Panel/Column/Body/Crafting"]
+[node name="RecipeTabs" type="TabContainer" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Crafting"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 clip_tabs = true
 
-[node name="Details" type="PanelContainer" parent="Screen/Dialog/Center/Panel/Column/Body/Crafting"]
+[node name="Details" type="PanelContainer" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Crafting"]
 custom_minimum_size = Vector2(0, 72)
 layout_mode = 2
 theme_override_styles/panel = SubResource("Style_inset")
 
-[node name="Column" type="VBoxContainer" parent="Screen/Dialog/Center/Panel/Column/Body/Crafting/Details"]
+[node name="Column" type="VBoxContainer" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Crafting/Details"]
 layout_mode = 2
 theme_override_constants/separation = 2
 
-[node name="RecipeName" type="Label" parent="Screen/Dialog/Center/Panel/Column/Body/Crafting/Details/Column"]
+[node name="RecipeName" type="Label" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Crafting/Details/Column"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
@@ -248,26 +264,55 @@ clip_text = true
 text_overrun_behavior = 3
 text = "Selecione uma receita"
 
-[node name="RecipeStatus" type="Label" parent="Screen/Dialog/Center/Panel/Column/Body/Crafting/Details/Column"]
+[node name="RecipeStatus" type="Label" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Crafting/Details/Column"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 clip_text = true
 text_overrun_behavior = 3
 
-[node name="DetailScroll" type="ScrollContainer" parent="Screen/Dialog/Center/Panel/Column/Body/Crafting/Details/Column"]
+[node name="DetailScroll" type="ScrollContainer" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Crafting/Details/Column"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 horizontal_scroll_mode = 0
 
-[node name="RecipeDetails" type="Label" parent="Screen/Dialog/Center/Panel/Column/Body/Crafting/Details/Column/DetailScroll"]
+[node name="RecipeDetails" type="Label" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Crafting/Details/Column/DetailScroll"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/line_spacing = 1
 theme_override_font_sizes/font_size = 10
 autowrap_mode = 3
+
+[node name="Equipamentos" type="HBoxContainer" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 16
+script = ExtResource("4_equipment")
+
+[node name="Armor" type="VBoxContainer" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Equipamentos"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Equipamentos/Armor"]
+layout_mode = 2
+text = "Armadura"
+
+[node name="Bumbles" type="VBoxContainer" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Equipamentos"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Title" type="Label" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Equipamentos/Bumbles"]
+layout_mode = 2
+text = "Bumbles"
+
+[node name="GridScroll" type="ScrollContainer" parent="Screen/Dialog/Center/Panel/Column/Body/InventoryTabs/Equipamentos/Bumbles"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
 
 [node name="CraftingQueue" type="HBoxContainer" parent="Screen"]
 unique_name_in_owner = true

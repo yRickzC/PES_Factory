@@ -89,12 +89,14 @@ func restore_state(state: Dictionary) -> bool:
 		return false
 	var orders: Array[Order] = []
 	for record: Variant in saved_orders:
+		if not record is Array:
+			return false
 		var order := _restore_order(record)
 		if order == null:
 			return false
 		orders.append(order)
-	var stacks: Variant = _read_stacks(delivery)
-	if stacks == null:
+	var stacks: Dictionary[InventoryItem, int] = {}
+	if not _read_stacks(delivery, stacks):
 		return false
 	_orders = orders
 	_pending = stacks
@@ -102,11 +104,11 @@ func restore_state(state: Dictionary) -> bool:
 	return true
 
 
-func _restore_order(record: Variant) -> Order:
-	if not record is Array or record.size() != 5:
+func _restore_order(record: Array) -> Order:
+	if record.size() != 5 or not record[0] is Array or not record[1] is Dictionary:
 		return null
-	var steps: Variant = record[0]
-	if not steps is Array or steps.is_empty() or steps.size() > Planner.MAX_STEPS or not record[1] is Dictionary:
+	var steps: Array = record[0]
+	if steps.is_empty() or steps.size() > Planner.MAX_STEPS:
 		return null
 	var plan := Planner.Plan.new()
 	for value: Variant in steps:
@@ -120,15 +122,16 @@ func _restore_order(record: Variant) -> Order:
 		plan.steps.append(Planner.Step.new(recipe, value[1]))
 		plan.operations += value[1]
 		plan.seconds += recipe.seconds * value[1]
-	var index: Variant = record[2]
-	var batch: Variant = record[3]
-	var elapsed: Variant = record[4]
-	if not index is int or index < 0 or index >= plan.steps.size() or not batch is int \
-		or batch < 0 or batch >= plan.steps[index].batches or not elapsed is float \
+	if not record[2] is int or not record[3] is int or not record[4] is float:
+		return null
+	var index: int = record[2]
+	var batch: int = record[3]
+	var elapsed: float = record[4]
+	if index < 0 or index >= plan.steps.size() or batch < 0 or batch >= plan.steps[index].batches \
 		or not is_finite(elapsed) or elapsed < 0.0 or elapsed >= plan.steps[index].recipe.seconds:
 		return null
-	var held: Variant = _read_stacks(record[1])
-	if held == null:
+	var held: Dictionary[InventoryItem, int] = {}
+	if not _read_stacks(record[1], held):
 		return null
 	var order := Order.new(plan)
 	for item: InventoryItem in held:
@@ -161,8 +164,8 @@ func _has_reserved_ingredients(order: Order) -> bool:
 
 ## Entrega os materiais de uma sessão encerrada, preservando sobras até liberar espaço.
 func restore_delivery(stacks: Dictionary) -> bool:
-	var restored: Variant = _read_stacks(stacks)
-	if restored == null:
+	var restored: Dictionary[InventoryItem, int] = {}
+	if not _read_stacks(stacks, restored):
 		return false
 	_pending = restored
 	_deliver()
@@ -170,16 +173,15 @@ func restore_delivery(stacks: Dictionary) -> bool:
 	return true
 
 
-func _read_stacks(stacks: Dictionary) -> Variant:
-	var restored: Dictionary[InventoryItem, int] = {}
+func _read_stacks(stacks: Dictionary, restored: Dictionary[InventoryItem, int]) -> bool:
 	for id: Variant in stacks:
 		if not (id is StringName or id is String) or not stacks[id] is int or stacks[id] <= 0:
-			return null
+			return false
 		var item := _items.find(StringName(id)) as InventoryItem
 		if item == null or restored.has(item):
-			return null
+			return false
 		restored[item] = stacks[id]
-	return restored
+	return true
 
 
 func orders() -> Array[Order]:

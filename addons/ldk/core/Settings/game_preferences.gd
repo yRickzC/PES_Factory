@@ -5,7 +5,7 @@ extends Node
 const Settings = preload("res://addons/ldk/core/Settings/game_settings.gd")
 const Action = preload("res://addons/ldk/core/Settings/game_action_definition.gd")
 const STORAGE := "user://game_settings.cfg"
-const OPTION_KEYS := [&"master_volume", &"fullscreen", &"vsync", &"placement_preview"]
+const OPTION_KEYS := [&"master_volume", &"fullscreen", &"vsync", &"show_statistics", &"placement_preview"]
 
 signal bindings_changed
 signal options_changed

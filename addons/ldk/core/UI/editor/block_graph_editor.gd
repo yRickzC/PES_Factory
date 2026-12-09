@@ -40,7 +40,10 @@ var _document: Document
 var _context: EditorContext
 var _revision := -1
 var _loaded_database: ContentDB
-var _rendered: Dictionary[StringName, Variant] = {}
+var _rendered: Dictionary[StringName, Resource] = {}
+var _root_rendered := false
+var _rendered_turns: int
+var _rendered_group: StringName
 var _views: Dictionary[String, Vector3] = {}
 var _types: Dictionary[StringName, ContentComponentType] = {}
 var _types_by_script: Dictionary[Script, ContentComponentType] = {}
@@ -127,6 +130,7 @@ func clear() -> void:
 	for id in _canvas.nodes.keys():
 		_canvas.remove_graph_node(id)
 	_rendered.clear()
+	_root_rendered = false
 	_document = null
 
 
@@ -203,12 +207,13 @@ func _update_selection_actions() -> void:
 
 func _render() -> void:
 	var snapshot := _document.state
-	var root_stamp := [snapshot.turns, snapshot.group]
-	if _rendered.get(Document.ROOT) != root_stamp:
+	if not _root_rendered or _rendered_turns != snapshot.turns or _rendered_group != snapshot.group:
 		_render_root()
-		_rendered[Document.ROOT] = root_stamp
+		_root_rendered = true
+		_rendered_turns = snapshot.turns
+		_rendered_group = snapshot.group
 	for id in _rendered.keys():
-		if id != Document.ROOT and not snapshot.nodes.has(id):
+		if not snapshot.nodes.has(id):
 			_canvas.remove_graph_node(id)
 			_rendered.erase(id)
 	for id in snapshot.nodes:
@@ -485,7 +490,10 @@ func _apply_field(value: Variant, document: Document, id: StringName, property: 
 		issue = document.edit(id, property, value)
 	if document == _document:
 		if not issue.is_empty() or previous == document.state:
-			_rendered.erase(id)
+			if id == Document.ROOT:
+				_root_rendered = false
+			else:
+				_rendered.erase(id)
 		_finish(issue)
 	elif not issue.is_empty():
 		push_warning("LDK · %s · %s" % [document.path, issue])

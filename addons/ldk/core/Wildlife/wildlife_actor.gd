@@ -53,6 +53,8 @@ func configure(
 	floor_snap_length = 0.2
 	_facing = _random_heading()
 	_enter(State.IDLE, _seconds(_profile.idle_seconds))
+	if _view != null:
+		_view.present(_facing, State.IDLE, 0.0, _duration, false)
 
 
 func take_damage(amount: int, source_position: Vector3) -> bool:
@@ -81,7 +83,10 @@ func _apply_hit_feedback(away: Vector3) -> void:
 	_hit_feedback.receive(profile, _machine, away)
 	if _appearance != null:
 		if _hit_feedback_view == null:
-			_hit_feedback_view = HitFeedbackView.new(_appearance)
+			var feedback_root := _appearance
+			if _view != null and _view.feedback_root != null:
+				feedback_root = _view.feedback_root
+			_hit_feedback_view = HitFeedbackView.new(feedback_root)
 		_hit_feedback_view.receive(profile)
 
 

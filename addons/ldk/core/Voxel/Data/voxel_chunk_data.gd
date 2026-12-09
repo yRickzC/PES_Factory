@@ -15,19 +15,25 @@ var _cells := PackedByteArray()
 var _wide_cells := PackedInt32Array()
 
 
-## Takes ownership of cells. The caller can discard its reference after construction.
-func _init(cells: Variant = PackedByteArray(), uniform_id := 0) -> void:
+## Takes ownership of one buffer. Empty buffers describe a uniform chunk.
+func _init(cells := PackedByteArray(), uniform_id := 0, wide_cells := PackedInt32Array()) -> void:
 	_uniform_id = uniform_id
+	if not wide_cells.is_empty():
+		assert(cells.is_empty() and wide_cells.size() == VOLUME)
+		_uniform_id = wide_cells[0]
+		for id in wide_cells:
+			if id != _uniform_id:
+				_wide_cells = wide_cells
+				_uniform_id = -1
+				break
+		return
 	if cells.is_empty():
 		return
 	assert(cells.size() == VOLUME)
 	_uniform_id = cells[0]
 	for id in cells:
 		if id != _uniform_id:
-			if cells is PackedInt32Array:
-				_wide_cells = cells
-			else:
-				_cells = cells
+			_cells = cells
 			_uniform_id = -1
 			return
 
@@ -59,6 +65,18 @@ func id_at(index: int) -> int:
 	return _cells[index] if _wide_cells.is_empty() else _wide_cells[index]
 
 
+func contains_id(id: int) -> bool:
+	if _uniform_id >= 0:
+		return _uniform_id == id
+	if not _wide_cells.is_empty():
+		return _wide_cells.has(id)
+	return id <= 255 and _cells.has(id)
+
+
+static func turns_at(packed: PackedByteArray, index: int) -> int:
+	return (packed[index >> 2] >> ((index & 3) << 1)) & 3 if not packed.is_empty() else 0
+
+
 func payload_bytes() -> int:
 	return _cells.size() + _wide_cells.size() * 4
 
@@ -71,11 +89,19 @@ func with_changes(changes: Dictionary[int, int]) -> VoxelChunkData:
 		if id > 255:
 			wide = true
 			break
-	var cells: Variant
 	if wide:
-		cells = PackedInt32Array(Array(_cells)) if _wide_cells.is_empty() else _wide_cells.duplicate()
-	else:
-		cells = _cells.duplicate()
+		var wide_cells := _wide_cells.duplicate()
+		if wide_cells.is_empty():
+			wide_cells.resize(VOLUME)
+			if _uniform_id >= 0:
+				wide_cells.fill(_uniform_id)
+			else:
+				for index in VOLUME:
+					wide_cells[index] = _cells[index]
+		for index in changes:
+			wide_cells[index] = changes[index]
+		return VoxelChunkData.new(PackedByteArray(), 0, wide_cells)
+	var cells := _cells.duplicate()
 	if _uniform_id >= 0:
 		cells.resize(VOLUME)
 		cells.fill(_uniform_id)

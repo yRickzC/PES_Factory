@@ -104,6 +104,8 @@ func _register(pack: ContentPack) -> String:
 					if ContentRegistry.namespace_of(block_id) != owner_id or _claimed_blocks.has(canonical) or block_claims.has(canonical):
 						return "ID de bloco ou alias em conflito (%s)." % block_id
 					block_claims[canonical] = true
+			if definition is InventoryItem and definition.wearable != null and not definition.wearable.is_valid():
+				return "Equipamento inválido (%s)." % key
 	for biome in pack.biome_overrides:
 		if biome == null:
 			return "Substituição de bioma vazia."
@@ -221,9 +223,15 @@ func _index_components(owner: StringName, definition: Resource, ids: Array[Strin
 
 
 func component_for(definition: Resource, id: StringName) -> Resource:
+	id = ContentRegistry.normalize_id(id)
+	if id == Rotatable.STATE_ID:
+		if definition is VoxelBlock or definition is InventoryItem:
+			return definition.rotatable
+	if id == &"ldk:conveyor" and definition is VoxelBlock:
+		return definition.conveyor
 	if not _custom_components.has(definition):
 		return null
-	return _custom_components[definition].get(ContentRegistry.normalize_id(id))
+	return _custom_components[definition].get(id)
 
 
 func _validate_refs(owner: StringName, ids: Array, registry: ContentRegistry, warnings: Array[String]) -> void:

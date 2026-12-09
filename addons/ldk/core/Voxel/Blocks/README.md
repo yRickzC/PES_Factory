@@ -11,3 +11,5 @@ Para criar um preset visual, estenda `VoxelVisual` com um script `@tool`. `bake_
 Os Resources de bloco aparecem em **LDK > Voxel > Blocos**. Selecione um bloco para consultar suas propriedades e referências aos componentes.
 
 `VoxelVisual` configura a rotação determinística das texturas superiores de cubos opacos, os ângulos permitidos e as variantes. `VoxelCatalog` prepara uma tabela compartilhada por estilo e o mesher reutiliza o mesmo estilo nas faces superiores fundidas.
+
+`voxel_conveyor.gd` define velocidade e altura de transporte. O catálogo prepara as quatro orientações somente para blocos com `Rotatable`, compartilhando as variantes entre todas as células. A máscara de colisão do catálogo indica as faces inteiras que podem servir de apoio para a esteira.

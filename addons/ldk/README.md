@@ -7,3 +7,9 @@ A aba **LDK**, no seletor superior do editor, instancia o editor de conteúdo. `
 Para reutilizar os sistemas, copie a pasta completa para `res://addons/ldk/` no projeto de destino. O jogo de destino fornece suas próprias cenas, definições de conteúdo e materiais.
 
 `core/Settings/` fornece as definições de preferências e atalhos usadas pelos projetos que integram o LDK.
+
+`core/Equipment/` fornece os Resources e o estado de sessão de armaduras e grades de módulos. Cada projeto pode fornecer suas próprias definições e interface.
+
+`core/Equipment/` fornece os Resources e o estado de sessão de armaduras e grades de módulos. Cada projeto pode fornecer suas próprias definições e interface.
+
+`core/Equipment/` fornece os Resources e o estado de sessão de armaduras e grades de módulos. Cada projeto pode fornecer suas próprias definições e uma interface de equipamento.

@@ -7,11 +7,26 @@ const PhysicsSettings = preload("res://addons/ldk/core/World/world_physics_confi
 
 signal attack_impact(action: EquipmentAction)
 signal attack_window(action: EquipmentAction, from_time: float, to_time: float)
+signal hp_changed(current: int, maximum: int)
+signal mana_changed(current: int, maximum: int)
 
 ## Vida máxima do jogador. A vida atual é preservada pelo save.
 @export_range(1, 10000) var max_hp := 100
+## Mana máxima do jogador. A mana atual é preservada pelo save.
+@export_range(1, 10000) var max_mana := 100
 
-var hp: int
+var hp: int:
+	set(value):
+		var clamped := clampi(value, 0, hp_limit())
+		if hp != clamped:
+			hp = clamped
+			hp_changed.emit(hp, hp_limit())
+var mana: int:
+	set(value):
+		var clamped := clampi(value, 0, mana_limit())
+		if mana != clamped:
+			mana = clamped
+			mana_changed.emit(mana, mana_limit())
 var world: VoxelWorld
 var input_enabled := true
 var spawn_point: Vector3
@@ -20,6 +35,7 @@ var _machine_state := ActorStateMachine.new()
 var _effects := MeleeEffectView.new()
 var _hit_feedback_view: HitFeedbackView
 var _equipment: HandEquipment
+var _equipment_bonus := Vector2i.ZERO
 var _movement: PhysicsSettings
 var _jump_was_held := false
 @onready var _avatar: PlayerSpriteView = $Avatar
@@ -187,8 +203,32 @@ func jump() -> bool:
 	return true
 
 
+func hp_limit() -> int:
+	return max_hp + _equipment_bonus.x
+
+
+func mana_limit() -> int:
+	return max_mana + _equipment_bonus.y
+
+
+func set_equipment_bonus(bonus: Vector2i) -> void:
+	var previous := _equipment_bonus
+	_equipment_bonus = bonus
+	if previous.x != bonus.x:
+		if hp > hp_limit():
+			hp = hp_limit()
+		else:
+			hp_changed.emit(hp, hp_limit())
+	if previous.y != bonus.y:
+		if mana > mana_limit():
+			mana = mana_limit()
+		else:
+			mana_changed.emit(mana, mana_limit())
+
+
 func respawn() -> void:
-	hp = max_hp
+	hp = hp_limit()
+	mana = mana_limit()
 	_machine_state.cancel_attack()
 	_machine_state.clear_hitstop()
 	if _hit_feedback_view != null:

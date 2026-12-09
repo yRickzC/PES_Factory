@@ -4,6 +4,8 @@
 
 A sessão e a persistência compartilham a definição de mundo e os tipos do próprio LDK.
 
+`entity_sprite_view.gd` é o componente `Sprite3D` para entidades com atlas direcional. A cena configura a grade, o mapeamento de direções e o espelhamento. O componente recebe a direção e a linha da pose do seu controlador visual, sem um ciclo de processamento próprio.
+
 `WorldPhysicsConfig` define a velocidade de caminhada, o multiplicador de corrida e a aceleração e desaceleração horizontais usadas pelo jogador.
 
 `WorldEnvironmentConfig` permite definir uma tonalidade noturna para a cena 3D. A View aplica a cor também a superfícies e sprites sem iluminação e interpola o efeito com o ciclo de dia e noite. A interface é desenhada por cima.
@@ -12,9 +14,11 @@ O catálogo **Mundos** do editor LDK abre os presets `WorldDefinition` e seus Re
 
 ## Persistência
 
-- `save_manager.gd` captura o estado do jogador e os chunks sujos na thread principal. Um único worker grava a transação; edições novas ficam pendentes para a próxima. Uma falha devolve os chunks ao conjunto sujo. A saída aguarda a gravação final.
-- `chunk_save_codec.gd` codifica deltas por índice local com uma paleta de IDs `namespace:nome`. A partir de 256 edições, compara os bytes da representação esparsa com os de um vetor de índices de paleta comprimido com Zstandard. Usa o vetor quando ele ocupa menos bytes. O índice reservado para uma célula procedural é distinto de `core:air`, que registra uma remoção.
-- `world_save_files.gd` grava regiões de 4×4×4 chunks e alterna dois manifestos de commit. Cada manifesto tem a versão do formato, a identidade do mundo e do gerador, os dados do jogador e as referências das regiões. Objetos persistentes e estados de componentes ocupam mapas esparsos próprios nos registros dos chunks. O terreno intacto é regenerado pela seed.
+- `save_manager.gd` captura os estados do mundo e do jogador e os chunks sujos na thread principal. Um único worker grava a transação; edições novas ficam pendentes para a próxima. Uma falha devolve os chunks ao conjunto sujo. A saída aguarda a gravação final.
+- `chunk_save_codec.gd` codifica deltas por índice local com uma paleta de IDs `namespace:nome` e índices inteiros. A partir de 256 edições, compara os bytes da representação esparsa com os de um vetor de índices de paleta comprimido com Zstandard. Usa o vetor quando ele ocupa menos bytes. O índice reservado para uma célula procedural é distinto de `core:air`, que registra uma remoção.
+- `world_save_files.gd` grava regiões de 4×4×4 chunks e alterna dois manifestos de commit. Cada manifesto tem a versão do formato, a identidade do mundo e do gerador, o estado global do mundo, os dados do jogador e as referências das regiões. Objetos persistentes e estados de componentes ocupam mapas esparsos próprios nos registros dos chunks. O terreno intacto é regenerado pela seed.
+
+O horário do ciclo é gravado no estado global e aplicado à iluminação ao reabrir o mundo. Saves sem horário usam a hora inicial do preset até a próxima gravação.
 
 O worker publica cada região alterada por arquivo temporário e renomeação. Só publica o manifesto após concluir as regiões, vinculando suas alterações ao mesmo estado de inventário e crafting. A abertura verifica os checksums SHA-256 do manifesto e das regiões com edições, então carrega os deltas em memória. Se a revisão mais recente estiver incompleta ou corrompida, tenta a anterior. Uma versão incompatível exige migração. Uma interrupção pode deixar arquivos de região sem referência. A recuperação depende dos arquivos que o sistema operacional conseguiu gravar.
 

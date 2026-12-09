@@ -2,7 +2,7 @@
 
 Regras de geração procedural: `voxel_generator.gd` define o contrato, `voxel_heightmap_generator.gd` gera o terreno, `voxel_world_generation.gd` reúne as opções do mundo e os recursos `voxel_biome*.gd` descrevem biomas, relevo e distribuição de objetos.
 
-O gerador de relevo consome as regras de bioma em `voxel_world_biome.gd` e resolve os biomas do preset no banco de conteúdo, preservando overrides e IDs legados.
+O gerador de relevo consome as regras de bioma em `voxel_world_biome.gd` e resolve os biomas do preset no banco de conteúdo, preservando overrides e IDs legados. A preparação escolhe a largura do buffer de células conforme os IDs registrados para a geração.
 
 `voxel_biome_relief.gd` configura afloramentos opcionais. O gerador amostra o ruído da seed em coordenadas globais e mistura a elevação adicional com o relevo dos biomas vizinhos. As formações usam os materiais do terreno e entram no cálculo da altura máxima para o carregamento dos chunks.
 

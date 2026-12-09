@@ -1,0 +1,13 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ldk/core/Crafting/crafting_recipe.gd" id="recipe"]
+
+[resource]
+script = ExtResource("recipe")
+id = &"core:bumble_reactor"
+tag = &"core:equipment"
+description = "Ocupa 3×3 células na grade Bumbles. +20 de vida máxima e +24 de mana máxima."
+ingredients = Dictionary[StringName, int]({&"core:timber": 3, &"core:stone": 5})
+product = &"core:bumble_reactor"
+product_count = 1
+seconds = 1.5

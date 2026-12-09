@@ -123,3 +123,5 @@ O mesher é o maior custo de CPU no ensaio. A fronteira de buffers entre worker 
 ### Limites da primeira versão
 
 O [sistema de save](../World/README.md#persistência) grava os registros dos chunks sujos, com IDs estáveis para blocos e objetos e espaço para estados de componentes. A água demonstra transparência e ausência de colisão, sem simulação de fluxo. A transparência é ordenada por malha de chunk, e a oclusão de faces parcialmente cobertas é conservadora. O contrato de estruturas multicélula cobre escrita em lote. Regras de suporte, conexões e remoção coordenada ficam a cargo do conteúdo que usar esse contrato.
+
+`Transport/` simula esteiras por segmentos de chunks e apresenta itens transportados em lotes MultiMesh.

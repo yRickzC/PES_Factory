@@ -4,11 +4,16 @@ extends RefCounted
 
 const UNLOADED := -1
 
+class OrientationLayer extends RefCounted:
+	var packed := PackedByteArray()
+	var count := 0
+
 var _chunks: Dictionary[Vector3i, VoxelChunkData] = {}
 var _edits: Dictionary[Vector3i, Dictionary] = {}
 # By support chunk. An empty ID suppresses the original procedural object.
 var _prop_edits: Dictionary[Vector3i, Dictionary] = {}
 var _component_states: Dictionary[Vector3i, Dictionary] = {}
+var _orientations: Dictionary[Vector3i, OrientationLayer] = {}
 
 
 func get_chunk(coord: Vector3i) -> VoxelChunkData:
@@ -90,12 +95,22 @@ func restore_chunk(coord: Vector3i, blocks: Dictionary[int, int], props: Diction
 		var support := coord * VoxelChunkData.SIZE + VoxelChunkData.local_from_index(index)
 		_set_prop_edit(support, ContentRegistry.normalize_id(StringName(props[index])))
 	if not states.is_empty():
-		_component_states[coord] = states
+		var restored := states.duplicate(true)
+		for index: int in restored.keys():
+			var cell_states: Dictionary = restored[index]
+			var turns: Variant = cell_states.get(Rotatable.STATE_ID)
+			if turns is int and turns > 0 and turns <= 3:
+				_write_orientation(coord, index, turns)
+			cell_states.erase(Rotatable.STATE_ID)
+			if cell_states.is_empty():
+				restored.erase(index)
+		if not restored.is_empty():
+			_component_states[coord] = restored
 
 
 func persistent_coords() -> Array[Vector3i]:
 	var coords := {}
-	for collection in [_edits, _prop_edits, _component_states]:
+	for collection in [_edits, _prop_edits, _component_states, _orientations]:
 		coords.merge(collection)
 	var keys: Array[Vector3i] = []
 	keys.assign(coords.keys())
@@ -104,13 +119,66 @@ func persistent_coords() -> Array[Vector3i]:
 
 func chunk_component_states(coord: Vector3i) -> Dictionary:
 	var states: Dictionary = _component_states.get(coord, {})
-	return states.duplicate(true)
+	var snapshot := states.duplicate(true)
+	var layer: OrientationLayer = _orientations.get(coord)
+	if layer != null:
+		for byte_index in layer.packed.size():
+			if layer.packed[byte_index] == 0:
+				continue
+			for index in range(byte_index << 2, (byte_index + 1) << 2):
+				var turns := VoxelChunkData.turns_at(layer.packed, index)
+				if turns != 0:
+					var cell_states: Dictionary = snapshot.get_or_add(index, {})
+					cell_states[Rotatable.STATE_ID] = turns
+	return snapshot
 
 
 func component_states(cell: Vector3i) -> Dictionary:
 	var chunk: Dictionary = _component_states.get(VoxelChunkData.chunk_of(cell), {})
 	var states: Dictionary = chunk.get(VoxelChunkData.index_of(VoxelChunkData.local_of(cell)), {})
-	return states.duplicate(true)
+	var snapshot := states.duplicate(true)
+	var turns := orientation_at(cell)
+	if turns != 0:
+		snapshot[Rotatable.STATE_ID] = turns
+	return snapshot
+
+
+func orientation_at(cell: Vector3i) -> int:
+	var coord := VoxelChunkData.chunk_of(cell)
+	var layer: OrientationLayer = _orientations.get(coord)
+	if layer == null:
+		return 0
+	var index := VoxelChunkData.index_of(VoxelChunkData.local_of(cell))
+	return VoxelChunkData.turns_at(layer.packed, index)
+
+
+func orientation_snapshot(coord: Vector3i) -> PackedByteArray:
+	var layer: OrientationLayer = _orientations.get(coord)
+	return layer.packed.duplicate() if layer != null else PackedByteArray()
+
+
+func set_orientation(cell: Vector3i, turns: int) -> bool:
+	var coord := VoxelChunkData.chunk_of(cell)
+	var index := VoxelChunkData.index_of(VoxelChunkData.local_of(cell))
+	return _write_orientation(coord, index, turns & 3)
+
+
+func _write_orientation(coord: Vector3i, index: int, turns: int) -> bool:
+	var layer: OrientationLayer = _orientations.get(coord)
+	var previous := VoxelChunkData.turns_at(layer.packed, index) if layer != null else 0
+	if previous == turns:
+		return false
+	if layer == null:
+		layer = OrientationLayer.new()
+		layer.packed.resize(VoxelChunkData.VOLUME >> 2)
+		_orientations[coord] = layer
+	var shift := (index & 3) << 1
+	var byte_index := index >> 2
+	layer.packed[byte_index] = (layer.packed[byte_index] & ~(3 << shift)) | (turns << shift)
+	layer.count += int(turns != 0) - int(previous != 0)
+	if layer.count == 0:
+		_orientations.erase(coord)
+	return true
 
 
 func set_component_state(cell: Vector3i, id: StringName, value: Variant) -> bool:
@@ -137,13 +205,15 @@ func set_component_state(cell: Vector3i, id: StringName, value: Variant) -> bool
 
 func clear_component_states(cell: Vector3i) -> bool:
 	var coord := VoxelChunkData.chunk_of(cell)
+	var index := VoxelChunkData.index_of(VoxelChunkData.local_of(cell))
+	var cleared_orientation := _write_orientation(coord, index, 0)
 	if not _component_states.has(coord):
-		return false
+		return cleared_orientation
 	var chunk := _component_states[coord]
-	var removed := chunk.erase(VoxelChunkData.index_of(VoxelChunkData.local_of(cell)))
+	var removed := chunk.erase(index)
 	if chunk.is_empty():
 		_component_states.erase(coord)
-	return removed
+	return removed or cleared_orientation
 
 
 static func is_persistent_value(value: Variant, depth := 0) -> bool:

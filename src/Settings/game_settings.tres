@@ -76,7 +76,7 @@ binding = SubResource("binding_sprint")
 continuous = true
 
 [sub_resource type="InputEventKey" id="binding_respawn"]
-physical_keycode = 82
+physical_keycode = 75
 
 [sub_resource type="Resource" id="action_respawn"]
 script = ExtResource("2_action")
@@ -286,8 +286,30 @@ category = &"core:interface"
 category_title = "Interface"
 binding = SubResource("binding_zoom_out")
 
+[sub_resource type="InputEventKey" id="binding_rotate_placement"]
+physical_keycode = 82
+
+[sub_resource type="Resource" id="action_rotate_placement"]
+script = ExtResource("2_action")
+id = &"core:rotate_placement"
+title = "Girar prévia de bloco"
+category = &"core:construction"
+category_title = "Construção"
+binding = SubResource("binding_rotate_placement")
+
+[sub_resource type="InputEventKey" id="binding_transport_transfer"]
+physical_keycode = 84
+
+[sub_resource type="Resource" id="action_transport_transfer"]
+script = ExtResource("2_action")
+id = &"core:transport_transfer"
+title = "Colocar ou recolher item da esteira"
+category = &"core:construction"
+category_title = "Construção"
+binding = SubResource("binding_transport_transfer")
+
 [resource]
 script = ExtResource("1_settings")
-actions = Array[ExtResource("2_action")]([SubResource("action_move_left"), SubResource("action_move_right"), SubResource("action_move_forward"), SubResource("action_move_back"), SubResource("action_jump"), SubResource("action_sprint"), SubResource("action_respawn"), SubResource("action_mine"), SubResource("action_place"), SubResource("action_build_layer"), SubResource("action_inventory"), SubResource("action_hotbar_previous"), SubResource("action_hotbar_next"), SubResource("action_hotbar_1"), SubResource("action_hotbar_2"), SubResource("action_hotbar_3"), SubResource("action_hotbar_4"), SubResource("action_hotbar_5"), SubResource("action_hotbar_6"), SubResource("action_hotbar_7"), SubResource("action_hotbar_8"), SubResource("action_hotbar_9"), SubResource("action_pause"), SubResource("action_zoom_in"), SubResource("action_zoom_out")])
+actions = Array[ExtResource("2_action")]([SubResource("action_move_left"), SubResource("action_move_right"), SubResource("action_move_forward"), SubResource("action_move_back"), SubResource("action_jump"), SubResource("action_sprint"), SubResource("action_respawn"), SubResource("action_mine"), SubResource("action_place"), SubResource("action_build_layer"), SubResource("action_transport_transfer"), SubResource("action_rotate_placement"), SubResource("action_inventory"), SubResource("action_hotbar_previous"), SubResource("action_hotbar_next"), SubResource("action_hotbar_1"), SubResource("action_hotbar_2"), SubResource("action_hotbar_3"), SubResource("action_hotbar_4"), SubResource("action_hotbar_5"), SubResource("action_hotbar_6"), SubResource("action_hotbar_7"), SubResource("action_hotbar_8"), SubResource("action_hotbar_9"), SubResource("action_pause"), SubResource("action_zoom_in"), SubResource("action_zoom_out")])
 protected_action = &"core:pause"
 protected_binding = SubResource("binding_pause")

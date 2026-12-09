@@ -1,0 +1,13 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ldk/core/Inventory/inventory_item.gd" id="item"]
+
+[ext_resource type="Resource" path="res://assets/core/Blocks/conveyor_rotation.tres" id="rotation"]
+
+[resource]
+script = ExtResource("item")
+id = &"core:conveyor"
+title = "Esteira transportadora"
+icon_id = &"core:conveyor_surface"
+block_id = &"core:conveyor"
+rotatable = ExtResource("rotation")

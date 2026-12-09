@@ -1,0 +1,13 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ldk/core/Crafting/crafting_recipe.gd" id="recipe"]
+
+[resource]
+script = ExtResource("recipe")
+id = &"core:conveyor"
+tag = &"core:woodworking"
+description = "Transporte itens entre esteiras. Use o comando de transferência para colocar ou recolher uma unidade."
+ingredients = Dictionary[StringName, int]({&"core:timber": 2, &"core:stone": 1})
+product = &"core:conveyor"
+product_count = 2
+seconds = 1.0

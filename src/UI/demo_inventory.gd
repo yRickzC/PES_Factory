@@ -2,6 +2,7 @@ class_name DemoInventoryView
 extends CanvasLayer
 
 const Preferences = preload("res://addons/ldk/core/Settings/game_preferences.gd")
+const INVENTORY_ACTION := &"core:inventory"
 
 const Hotbar = preload("res://addons/ldk/core/Inventory/slot_hotbar.gd")
 const HotbarConfig = preload("res://src/UI/hotbar_config.gd")
@@ -10,6 +11,7 @@ const SlotButton = preload("res://src/UI/inventory_slot_button.gd")
 const CraftingQueue = preload("res://addons/ldk/core/Crafting/crafting_queue.gd")
 const CraftingView = preload("res://src/UI/demo_crafting.gd")
 const CraftingQueueView = preload("res://src/UI/crafting_queue_view.gd")
+const EquipmentView = preload("res://src/UI/equipment_view.gd")
 
 signal open_changed(open: bool)
 
@@ -17,7 +19,6 @@ var _texture: Callable
 var _inventory: SlotInventory
 var _active_slot: int
 var _focused_slot := -1
-var _source_slot := -1
 var _buttons: Array[SlotButton] = []
 var _hotbar: Hotbar
 var _hotbar_view: HotbarView
@@ -27,11 +28,20 @@ var _hotbar_view: HotbarView
 @onready var _slot_hint: Label = %SlotHint
 @onready var _close_button: Button = %Close
 @onready var _crafting: CraftingView = %Crafting
+@onready var _equipment: EquipmentView = %Equipamentos
+@onready var _tab_bar: TabBar = %InventoryTabBar
+@onready var _tabs: TabContainer = %InventoryTabs
 @onready var _crafting_queue: CraftingQueueView = %CraftingQueue
 
 
 func _ready() -> void:
 	_close_button.pressed.connect(_toggle)
+	Preferences.current.bindings_changed.connect(_refresh_close_tooltip)
+	_refresh_close_tooltip()
+	for index in _tabs.get_tab_count():
+		_tab_bar.add_tab(_tabs.get_tab_title(index))
+	_tab_bar.current_tab = _tabs.current_tab
+	_tab_bar.tab_changed.connect(_tabs.set_current_tab)
 
 
 func configure(inventory: SlotInventory, texture_lookup: Callable, hotbar: Hotbar, config: HotbarConfig) -> void:
@@ -56,8 +66,23 @@ func configure_crafting(queue: CraftingQueue, items: ContentRegistry, tags: Cont
 	_crafting_queue.configure(queue, items, _texture, _hotbar_view)
 
 
+func configure_equipment(loadout: PlayerLoadout) -> void:
+	_equipment.configure(loadout, _inventory, _texture)
+	for button in _buttons:
+		button.loadout = loadout
+	_hotbar_view.set_loadout(loadout)
+
+
 func is_open() -> bool:
 	return _dialog.visible
+
+
+func blocks_world_pointer(screen_position: Vector2) -> bool:
+	if _hotbar_view == null or not _hotbar_view.is_visible_in_tree():
+		return false
+	var local_position := _hotbar_view.get_global_transform_with_canvas().affine_inverse() * screen_position
+	# The hotbar also covers the gap directly below it.
+	return local_position.y >= 0.0 and local_position.x >= 0.0 and local_position.x < _hotbar_view.size.x
 
 
 func active_slot() -> int:
@@ -69,21 +94,20 @@ func handle_hotbar_shortcut(event: InputEvent) -> bool:
 
 
 func _input(event: InputEvent) -> void:
-	if _inventory != null and Preferences.current.pressed(event, &"core:inventory"):
+	if _inventory != null and Preferences.current.pressed(event, INVENTORY_ACTION):
 		_toggle()
 		get_viewport().set_input_as_handled()
 
 
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_DRAG_BEGIN and _source_slot >= 0:
-		_source_slot = -1
-		_refresh_hint()
+func _refresh_close_tooltip() -> void:
+	_close_button.tooltip_text = "Fechar inventário"
+	if Preferences.current.binding_for(INVENTORY_ACTION) != null:
+		_close_button.tooltip_text += " (%s)" % Preferences.current.binding_label(INVENTORY_ACTION)
 
 
 func _toggle() -> void:
 	_dialog.visible = not _dialog.visible
 	var open := is_open()
-	_source_slot = -1
 	_focused_slot = -1
 	_hotbar_view.set_inventory_open(open)
 	_crafting_queue.set_inventory_open(open)
@@ -108,14 +132,7 @@ func _create_slot(slot: int) -> void:
 
 
 func _activate_slot(slot: int) -> void:
-	if _source_slot >= 0 and _source_slot != slot:
-		var source := _source_slot
-		_source_slot = -1
-		if _inventory.move(source, slot) > 0:
-			_active_slot = slot
-	else:
-		_active_slot = slot
-		_source_slot = slot if _inventory.item_at(slot) != null and _source_slot == -1 else -1
+	_active_slot = slot
 	_refresh()
 
 
@@ -134,9 +151,5 @@ func _refresh() -> void:
 
 
 func _refresh_hint() -> void:
-	var source := _inventory.item_at(_source_slot)
-	if source != null:
-		_slot_hint.text = "Mover %s · Enter no destino" % source.title
-		return
 	var item := _inventory.item_at(_focused_slot)
 	_slot_hint.text = "%s · Enter seleciona" % item.title if item != null else "Tab ou setas para escolher um slot"

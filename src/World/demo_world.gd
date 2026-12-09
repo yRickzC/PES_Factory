@@ -16,11 +16,15 @@ const CraftingQueue = preload("res://addons/ldk/core/Crafting/crafting_queue.gd"
 const Mining = preload("res://addons/ldk/core/Voxel/Data/voxel_mining.gd")
 const MiningConfig = preload("res://addons/ldk/core/Voxel/Data/voxel_mining_config.gd")
 const ConstructionConfig = preload("res://addons/ldk/core/Voxel/Targeting/voxel_construction_config.gd")
+const ConveyorDrag = preload("res://addons/ldk/core/Voxel/Targeting/voxel_conveyor_drag.gd")
 const WorldPreset = preload("res://addons/ldk/core/World/world_definition.gd")
 const EnvironmentView = preload("res://addons/ldk/core/World/world_environment_view.gd")
 const WorldSaves = preload("res://addons/ldk/core/World/world_save_store.gd")
 const SaveManager = preload("res://addons/ldk/core/World/save_manager.gd")
 const PauseMenu = preload("res://src/UI/Menu/pause_menu.gd")
+const WorldStatisticsView = preload("res://src/UI/world_statistics_view.gd")
+const PlayerStatusView = preload("res://src/UI/player_status_view.gd")
+const PLAYER_STATUS_SCENE = preload("res://src/UI/player_status_view.tscn")
 const MAIN_MENU := "res://src/UI/Menu/main_menu.tscn"
 
 @export_group("Preset do mundo")
@@ -43,6 +47,7 @@ const MAIN_MENU := "res://src/UI/Menu/main_menu.tscn"
 
 var active_world_seed: int
 var _inventory: SlotInventory
+var _loadout: PlayerLoadout
 var _hotbar: Hotbar
 var _crafting: CraftingQueue
 var _mining: Mining
@@ -51,11 +56,19 @@ var _last_mined_cell := Vector3i.ZERO
 var _target := VoxelTargeting.new()
 var _target_view := VoxelTargetView.new()
 var _cutaway := VoxelCutawayView.new()
+var _rotation := VoxelRotationControl.new()
+var _conveyor_drag := ConveyorDrag.new()
+var _transport := VoxelConveyorNetwork.new()
+var _transfer_requested := false
 var _catalog: VoxelCatalog
 var _items: ContentRegistry
 var _entities: ContentRegistry
 var _placement: VoxelBiomePlacement
 var _place_requested := false
+var _place_clicks := 0
+var _place_held := false
+var _place_released := false
+var _place_release_screen: Vector2
 var _place_on_layer := false
 var _place_screen := Vector2.ZERO
 var _layer_construction_active := false
@@ -79,6 +92,8 @@ var _autosave_elapsed := 0.0
 var _owns_quit := false
 var _avatar_height: float
 var _avatar_anchor: Vector3
+var _statistics: WorldStatisticsView
+var _player_status: PlayerStatusView
 @onready var _world: VoxelWorld = $World
 @onready var _props: VoxelPropView = $World/Props
 @onready var _wildlife: WildlifePopulation = $World/Wildlife
@@ -127,9 +142,14 @@ func _ready() -> void:
 	generator.world_seed = active_world_seed
 	var materials := DemoVoxelMaterials.create(tiles.layers, _catalog, active_world_seed)
 	_world.configure(generator, _catalog, materials)
+	_transport.configure(_world, _items)
+	var transport_view := VoxelConveyorView.new()
+	transport_view.configure(_transport, content.texture)
+	_world.add_child(transport_view)
 	_mining = Mining.new(mining_config.recovery_delay, mining_config.recovery_seconds, mining_config.expire_after)
 	_prop_mining = Mining.new(mining_config.recovery_delay, mining_config.recovery_seconds, mining_config.expire_after)
 	_world.blocks_changed.connect(_mining.forget_cells)
+	_world.block_rotated.connect(_mining.forget_cell)
 	_world.chunk_unloaded.connect(_mining.forget_chunk)
 	_world.add_child(_cutaway)
 	add_child(_target_view)
@@ -146,6 +166,7 @@ func _ready() -> void:
 	_wildlife.configure(_world, generator, _player, _entities, content.texture)
 	var settings := inventory_settings if inventory_settings != null else InventorySettings.new()
 	_inventory = SlotInventory.new(settings.total_size())
+	_loadout = PlayerLoadout.new(settings.bumbles_size)
 	_hotbar = Hotbar.new(_inventory, settings.hot_bar_size)
 	_crafting = CraftingQueue.new(_inventory, content.items, content.recipes)
 	if not _load_world_state():
@@ -162,11 +183,25 @@ func _ready() -> void:
 	$Player/Shadow.texture = content.texture(&"core:shadow")
 	_sync_equipment()
 	_inventory.changed.connect(_sync_equipment)
+	_loadout.changed.connect(_sync_loadout)
 	_hotbar.selection_changed.connect(_sync_equipment.bind(true))
 	_player.attack_impact.connect(_queue_impact)
 	_player.attack_window.connect(_queue_melee_window)
 	_bag.configure(_inventory, content.texture, _hotbar, hotbar_config)
 	_bag.configure_crafting(_crafting, content.items, content.crafting_tags)
+	_bag.configure_equipment(_loadout)
+	_statistics = WorldStatisticsView.new()
+	_statistics.configure(
+		func() -> Vector3: return _world.to_local(_player.global_position),
+		_environment_view.get_time_of_day
+	)
+	add_child(_statistics)
+	_player_status = PLAYER_STATUS_SCENE.instantiate() as PlayerStatusView
+	add_child(_player_status)
+	_player.hp_changed.connect(_player_status.set_health)
+	_player.mana_changed.connect(_player_status.set_mana)
+	_player_status.set_health(_player.hp, _player.hp_limit())
+	_player_status.set_mana(_player.mana, _player.mana_limit())
 	_bag.open_changed.connect(_on_bag_open_changed)
 	var pause_menu := PauseMenu.new()
 	pause_menu.open_changed.connect(_on_pause_open_changed)
@@ -175,6 +210,10 @@ func _ready() -> void:
 	_owns_quit = get_tree().auto_accept_quit
 	get_tree().auto_accept_quit = false
 	_sync_cursor()
+
+
+func _sync_loadout() -> void:
+	_player.set_equipment_bonus(_loadout.attribute_bonus())
 
 
 func _exit_tree() -> void:
@@ -209,20 +248,34 @@ func _restore_world_state(state: Dictionary) -> bool:
 	var player: Dictionary = state.player
 	var facing: Variant = player.get("facing")
 	var hp: Variant = player.get("hp")
+	var equipment: Variant = player.get("equipment", [])
 	if not _valid_player_state(player.get("position"), player.get("hotbar")):
 		return false
-	if not facing is Vector3 or not facing.is_finite() or not hp is int or hp < 0 or hp > _player.max_hp:
+	if not facing is Vector3 or not facing.is_finite() or not hp is int or hp < 0:
+		return false
+	if player.has("mana") and not player.mana is int:
 		return false
 	if not player.get("inventory") is Dictionary or not player.get("crafting") is Dictionary:
 		return false
+	var restored_loadout := PlayerLoadout.new(_loadout.grid_size())
+	if not equipment is Array or not restored_loadout.restore_state(equipment, _items):
+		return false
 	if not _inventory.restore_slots(player.inventory, _items) or not _crafting.restore_state(player.crafting):
+		return false
+	if not _transport.restore_state(state.world.get("conveyors", [])):
 		return false
 	for coord: Vector3i in state.chunks:
 		_world.restore_persistent_chunk(coord, state.chunks[coord])
 	_player.global_position = player.position
 	_player.facing = facing
+	_loadout = restored_loadout
+	_sync_loadout()
 	_player.hp = hp
+	_player.mana = player.get("mana", _player.mana_limit())
 	_hotbar.select(player.hotbar)
+	var hour: Variant = state.world.get("time_of_day")
+	if hour is float or hour is int:
+		_environment_view.set_time_of_day(float(hour))
 	return true
 
 
@@ -270,10 +323,16 @@ func _snapshot_player() -> Dictionary:
 		"position": _player.global_position,
 		"facing": _player.facing,
 		"hp": _player.hp,
+		"mana": _player.mana,
 		"inventory": _inventory.export_slots(),
+		"equipment": _loadout.export_state(),
 		"hotbar": _hotbar.active_slot(),
 		"crafting": _crafting.export_state(),
 	}
+
+
+func _snapshot_world() -> Dictionary:
+	return {"time_of_day": _environment_view.get_time_of_day(), "conveyors": _transport.export_state()}
 
 
 func _process(delta: float) -> void:
@@ -285,7 +344,7 @@ func _process(delta: float) -> void:
 		if _autosave_elapsed >= interval:
 			_autosave_elapsed = 0.0
 			_saves.request_flush()
-	var error := _saves.process(_world.export_persistent_chunk, _snapshot_player)
+	var error := _saves.process(_world.export_persistent_chunk, _snapshot_player, _snapshot_world)
 	if error != OK:
 		_report_save_error("Falha no salvamento automático. %s" % error_string(error))
 
@@ -303,7 +362,7 @@ func _flush_world_save() -> String:
 		if error != OK:
 			return "Não foi possível abrir o save do mundo. %s" % error_string(error)
 		_mark_existing_chunks()
-	var result := _saves.flush(_world.export_persistent_chunk, _snapshot_player)
+	var result := _saves.flush(_world.export_persistent_chunk, _snapshot_player, _snapshot_world)
 	if result != OK:
 		return "Não foi possível salvar o mundo. %s" % error_string(result)
 	return ""
@@ -370,6 +429,12 @@ func _input(event: InputEvent) -> void:
 		return
 	if Preferences.current.released(event, &"core:mine"):
 		_mine_held = false
+	if Preferences.current.released(event, &"core:place"):
+		if _place_held and _conveyor_drag.active:
+			_place_released = true
+			var click := event as InputEventMouseButton
+			_place_release_screen = click.position if click != null else get_viewport().get_mouse_position()
+		_place_held = false
 	if not event.is_pressed() and not Preferences.current.held(&"core:build_layer"):
 		_end_construction()
 
@@ -393,10 +458,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if _bag.is_open():
 		return
+	if event is InputEventMouseButton and _bag.blocks_world_pointer(event.position):
+		return
 	var building: bool = construction != null and Preferences.current.held(&"core:build_layer")
 	if Preferences.current.pressed(event, &"core:respawn"):
 		_clear_pending_actions()
 		_player.respawn()
+	elif Preferences.current.pressed(event, &"core:rotate_placement"):
+		_rotation.rotate_preview(_selected_item, _catalog)
+	elif Preferences.current.pressed(event, &"core:transport_transfer"):
+		_transfer_requested = true
 	elif Preferences.current.pressed(event, &"core:zoom_in"):
 		_camera.size = clampf(_camera.size - 1.0, 12.0, 26.0)
 	elif Preferences.current.pressed(event, &"core:zoom_out"):
@@ -411,8 +482,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		event, &"core:place", BUILD_MODIFIERS if building else SPRINT_MODIFIERS
 	):
 		_place_requested = true
+		_place_held = _equipped_conveyor() != null
+		_place_released = false
+		_conveyor_drag.clear()
 		_place_on_layer = building
 		var mouse_event := event as InputEventMouseButton
+		_place_clicks = 0 if mouse_event == null else 1 + int(mouse_event.double_click)
 		_place_screen = mouse_event.position if mouse_event != null else get_viewport().get_mouse_position()
 	else:
 		return
@@ -420,60 +495,96 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_rotation.advance(delta)
+	_transport.advance(delta)
 	if _crafting.is_running():
 		_crafting.advance(delta)
 	_camera.global_position = _player.to_global(_avatar_anchor) + CAMERA_OFFSET
 	_update_camera_shake()
 	_cutaway.update_view(_player.global_position, CAMERA_OFFSET, 1.36, _avatar_height, delta)
-	var enabled := not _bag.is_open()
+	var mouse_screen := get_viewport().get_mouse_position()
+	var inventory_open := _bag.is_open()
+	var enabled := not inventory_open and not _bag.blocks_world_pointer(mouse_screen)
 	var constructing: bool = construction != null and enabled and Preferences.current.held(&"core:build_layer")
 	_mine_held = _mine_held and Preferences.current.held(&"core:mine")
 	var place := _place_requested and _place_on_layer == constructing
+	var double_place_click := place and _place_clicks == 2
 	var equipment := _active_equipment()
 	var weapon := equipment.action as MeleeWeapon if equipment != null else null
-	var screen := _place_screen if place else get_viewport().get_mouse_position()
+	var conveyor := _equipped_conveyor()
+	var continue_drag := enabled and _place_on_layer == constructing and conveyor != null and not _mine_held
+	var finish_drag := continue_drag and _place_released
+	_place_released = false
+	if not (continue_drag and _place_held and Preferences.current.held(&"core:place")):
+		_place_held = false
+		if not finish_drag:
+			_conveyor_drag.clear()
+	_set_cursor_visible(inventory_open or (enabled and weapon != null))
+	var screen := _place_screen if place else mouse_screen
+	if finish_drag:
+		screen = _place_release_screen
 	var facing_aim := targeting.aim_mode == VoxelTargetingConfig.AimMode.FACING
 	if constructing:
 		var feet := _world.to_local(_player.global_position)
 		var player_cell := Vector3i(feet.floor())
 		player_cell.y = floori(feet.y + 0.025)
-		if facing_aim and construction.aim_mode == ConstructionConfig.AimMode.INHERIT_TARGETING:
+		if not _conveyor_drag.active and facing_aim and construction.aim_mode == ConstructionConfig.AimMode.INHERIT_TARGETING:
 			var forward_cell := player_cell + Vector3i(_player.facing)
 			var layer_point := Vector3(forward_cell) + Vector3(0.5, construction.cursor_plane_height, 0.5)
 			screen = _camera.unproject_position(_world.to_global(layer_point))
-		var ray := _camera.project_ray_normal(screen)
-		_target.pick_layer(_world, _camera.project_ray_origin(screen), ray,
-			_player.global_position, player_cell.y, construction)
+		if not _conveyor_drag.active:
+			_target.pick_layer(_world, _camera.project_ray_origin(screen), _camera.project_ray_normal(screen),
+				_player.global_position, player_cell.y, construction)
+		else:
+			_target.clear()
 		_layer_construction_active = true
 		_mine_held = false
 	else:
 		_end_construction()
-		if enabled and weapon == null:
+		if enabled and (weapon == null or _transfer_requested or double_place_click) and not _conveyor_drag.active:
 			if facing_aim:
 				screen = _camera.unproject_position(_player.global_position + _player.facing * targeting.facing_distance)
-			_pick_target(screen)
-		elif weapon != null:
+			var mining_aim := _selected_item == null or equipment != null or _mine_pressed or _mine_held or _transfer_requested
+			_pick_target(screen, not place and mining_aim)
+		else:
 			_target.clear()
-	if constructing or not enabled:
+	if constructing or inventory_open:
 		_cancel_attack()
 		if equipment != null:
 			_mine_held = false
 	else:
 		_resolve_impact(delta)
 		_resolve_melee()
+	var aimed_at_belt := enabled and not constructing and _target.valid and not _target.prop_valid \
+		and _world.is_conveyor_at(_target.cell)
+	var clicked_belt := aimed_at_belt and place and _place_clicks > 0
+	var belt_aim := enabled and conveyor != null and (place or not (_mine_pressed or _mine_held or _transfer_requested))
+	var belt_point := _conveyor_placement_point(screen, constructing, conveyor) if belt_aim else Vector3.INF
+	var belt_cell := Vector3i(belt_point.floor()) if belt_point.is_finite() else Vector3i.ZERO
 	if enabled:
-		if place:
+		if clicked_belt and double_place_click:
+			_insert_cargo(_target.cell)
+			_place_held = false
+		elif belt_point.is_finite() and (place or _place_held or finish_drag):
+			_build_conveyor(conveyor, belt_cell, constructing)
+		elif place and conveyor == null and not clicked_belt:
 			_place_target()
 		elif not constructing:
-			if weapon != null:
+			if _transfer_requested:
+				_transfer_cargo()
+			elif weapon != null:
 				_use_melee_input(weapon, delta)
 			elif _mine_pressed or _mine_held:
-				_use_mining_input(equipment, delta)
+				if _mine_hit_prop or not _rotation.interact(_world, _target, _selected_item):
+					_use_mining_input(equipment, delta)
+	_transfer_requested = false
 	_place_requested = false
+	_place_clicks = 0
 	_mine_pressed = false
 	_mining.advance_time(delta)
 	_prop_mining.advance_time(delta)
-	_target_view.update_target(_target, screen, enabled and weapon == null)
+	var show_belt_grid := belt_aim and belt_point.is_finite()
+	_target_view.update_target(_target, screen, enabled and weapon == null and not show_belt_grid)
 	var progress := _mining.progress(_target.cell) if enabled and _target.valid else 0.0
 	if progress > 0.0:
 		_target_view.update_mining_progress(_target.cell, progress)
@@ -483,21 +594,35 @@ func _physics_process(delta: float) -> void:
 		var support := _target.prop_support
 		_highlight_prop(support, _prop_mining.progress(support))
 	else:
-		_props.set_highlight(null)
+		_props.clear_highlight()
 	var show_preview: bool = enabled and not _mine_held and not _player.is_attacking() \
 		and progress == 0.0 and Preferences.current.option(&"placement_preview")
-	var item := _placement_item() if show_preview else null
-	var cell := _target.adjacent
+	var belt_uses_mouse := aimed_at_belt and Preferences.current.binding_for(&"core:place") is InputEventMouseButton
+	var item := _placement_item() if show_preview and not belt_aim and not belt_uses_mouse else null
+	var cell := belt_cell if show_belt_grid else _target.adjacent
 	var block: VoxelCatalog.BakedBlock
 	var entity: ContentScene
+	var belt_exists := show_belt_grid and _world.block_definition_at(cell) == conveyor
+	var belt_allowed := show_belt_grid and (
+		_conveyor_in_reach(cell, constructing) if belt_exists
+		else not _conveyor_drag.active and _can_place_conveyor(cell, constructing)
+	)
+	if show_preview and belt_allowed and not belt_exists:
+		block = _catalog.block(_catalog.id_for(conveyor.key), _rotation.preview_turns)
 	if item != null:
 		if item.entity_id.is_empty():
-			block = _catalog.block(_catalog.id_for(item.block_id))
+			block = _catalog.block(_catalog.id_for(item.block_id), _rotation.preview_turns)
 		else:
 			entity = _entities.find(item.entity_id) as ContentScene
 	_target_view.update_preview(cell, block, _world.connections_at(cell, block) if block != null else 0)
 	_props.show_placement_preview(cell, entity, targeting.preview_opacity)
-	_target_view.update_range_grid(_target, _camera, enabled and weapon == null)
+	if show_belt_grid:
+		var grid_height := conveyor.conveyor.surface_height if belt_exists else 0.0
+		_target_view.update_cell_grid(_camera, cell, grid_height, block == null, belt_allowed)
+	else:
+		_target_view.update_range_grid(_target, _camera, enabled and weapon == null)
+	if finish_drag:
+		_conveyor_drag.clear()
 
 
 func _update_camera_shake() -> void:
@@ -512,10 +637,10 @@ func _update_camera_shake() -> void:
 		_camera.v_offset = shake.y
 
 
-func _pick_target(screen: Vector2) -> void:
+func _pick_target(screen: Vector2, contact_mining := true) -> void:
 	var actor := _player.global_position + Vector3.UP * targeting.interaction_height
 	_target.pick(get_world_3d().direct_space_state, _world, _camera.project_ray_origin(screen),
-		_camera.project_ray_normal(screen), actor, targeting, _cutaway.is_hidden, _props, _camera.far)
+		_camera.project_ray_normal(screen), actor, targeting, _cutaway.is_hidden, _props, _camera.far, contact_mining)
 
 
 func _active_equipment() -> HandEquipment:
@@ -526,8 +651,13 @@ func _sync_equipment(slot_changed := false) -> void:
 	var item := _hotbar.active_item()
 	if item == _selected_item and not slot_changed:
 		return
+	_place_held = false
+	_place_released = false
+	_conveyor_drag.clear()
 	var old_equipment := _selected_item.equipment if _selected_item != null else null
 	var equipment := item.equipment if item != null else null
+	if item != _selected_item:
+		_rotation.preview_turns = 0
 	_selected_item = item
 	if old_equipment != null or equipment != null:
 		_cancel_attack()
@@ -544,9 +674,15 @@ func _use_mining_input(equipment: HandEquipment, delta: float) -> void:
 	var action := equipment.action
 	if action == null or (not _mine_pressed and not action.repeat_while_held):
 		return
-	if _player.try_attack():
-		_attack_hits_prop = _target.prop_valid
-		_attack_cell = _target.prop_support if _attack_hits_prop else _target.cell
+	var hits_prop := _target.prop_valid
+	var target_cell := _target.prop_support if hits_prop else _target.cell
+	var heading := Vector3.ZERO
+	if hits_prop or _target.valid:
+		heading = _world.to_global(Vector3(target_cell) + Vector3.ONE * 0.5) - _player.global_position
+		heading.y = 0.0
+	if _player.try_attack(heading.normalized()):
+		_attack_hits_prop = hits_prop
+		_attack_cell = target_cell
 		_attack_target = _aimed_definition()
 
 
@@ -635,23 +771,30 @@ func _cancel_attack() -> void:
 func _highlight_prop(support: Vector3i, progress: float) -> void:
 	var stages := maxi(1, targeting.mining_stages)
 	var stage := ceili(progress * stages)
-	var tint := Color.WHITE.lerp(targeting.color, targeting.opacity * targeting.color.a)
 	var strength := float(stage) / stages * targeting.mining_opacity * targeting.mining_color.a
-	tint = tint.lerp(targeting.mining_color, strength)
+	var tint := Color.WHITE.lerp(targeting.mining_color, strength)
 	tint.a = 1.0
 	_props.set_highlight(support, tint)
 
 
 func _on_bag_open_changed(open: bool) -> void:
 	_player.input_enabled = not open
+	_sync_hud_visibility()
 	_clear_pending_actions()
 	_sync_cursor()
 
 
 func _on_pause_open_changed(open: bool) -> void:
+	_sync_hud_visibility()
 	if open:
 		_clear_pending_actions()
 	_sync_cursor()
+
+
+func _sync_hud_visibility() -> void:
+	var menu_open := _bag.is_open() or get_tree().paused
+	_statistics.set_menu_open(menu_open)
+	_player_status.visible = not menu_open
 
 
 func _sync_cursor() -> void:
@@ -661,16 +804,22 @@ func _sync_cursor() -> void:
 	if DisplayServer.get_name() != "headless":
 		var hotspot := Vector2(8, 8) if armed else Vector2.ZERO
 		Input.set_custom_mouse_cursor(WEAPON_RETICLE if armed else null, Input.CURSOR_ARROW, hotspot)
-	_set_cursor_visible(menu_open or armed)
+	_set_cursor_visible(menu_open or (armed and not _bag.blocks_world_pointer(get_viewport().get_mouse_position())))
 
 
 func _set_cursor_visible(visible_cursor: bool) -> void:
-	if DisplayServer.get_name() != "headless":
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if visible_cursor else Input.MOUSE_MODE_HIDDEN
+	var mode := Input.MOUSE_MODE_VISIBLE if visible_cursor else Input.MOUSE_MODE_HIDDEN
+	if Input.mouse_mode != mode and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = mode
 
 
 func _clear_pending_actions() -> void:
+	_transfer_requested = false
 	_place_requested = false
+	_place_clicks = 0
+	_place_held = false
+	_place_released = false
+	_conveyor_drag.clear()
 	_mine_pressed = false
 	_mine_held = false
 	_mine_hit_prop = false
@@ -746,9 +895,87 @@ func _place_target() -> void:
 	if item == null:
 		return
 	var cell := _target.adjacent
-	var placed := _world.set_block_key(cell, item.block_id) if item.entity_id.is_empty() \
+	var placed := _world.set_block_key(cell, item.block_id, _rotation.preview_turns) if item.entity_id.is_empty() \
 		else _world.plant_prop(cell + Vector3i.DOWN, item.entity_id)
 	if placed:
+		_inventory.remove(_hotbar.active_slot(), 1)
+
+
+func _equipped_conveyor() -> VoxelBlock:
+	if _selected_item == null or _selected_item.block_id.is_empty():
+		return null
+	var definition := _catalog.definition(_catalog.id_for(_selected_item.block_id))
+	return definition if definition != null and definition.conveyor != null and definition.rotatable != null else null
+
+
+func _conveyor_placement_point(screen: Vector2, constructing: bool, conveyor: VoxelBlock) -> Vector3:
+	if _conveyor_drag.active:
+		var plane_height := float(_conveyor_drag.cell.y)
+		if constructing:
+			plane_height += construction.cursor_plane_height
+		return VoxelTargeting.project_to_layer(_world, _camera.project_ray_origin(screen),
+			_camera.project_ray_normal(screen), plane_height)
+	if constructing and (_target.can_place or _target.out_of_range):
+		return Vector3(_target.adjacent)
+	if not _target.valid or _target.prop_valid:
+		return Vector3.INF
+	var cell := _target.cell if _world.block_definition_at(_target.cell) == conveyor else _target.cell + _target.face
+	return Vector3(cell)
+
+
+func _conveyor_in_reach(cell: Vector3i, constructing: bool) -> bool:
+	var height := 0.0 if constructing else targeting.interaction_height
+	var actor := _player.global_position + Vector3.UP * height
+	var reach := construction.reach if constructing else targeting.placement_distance
+	var center := _world.to_global(Vector3(cell) + Vector3.ONE * 0.5)
+	return actor.distance_squared_to(center) <= pow(reach + VoxelTargeting.OFFSET, 2.0)
+
+
+func _can_place_conveyor(cell: Vector3i, constructing: bool) -> bool:
+	var support := _world.block_at(cell + Vector3i.DOWN)
+	if not (_conveyor_in_reach(cell, constructing) and support != null and support.supports_top()
+		and _selected_item != null and _can_place_item(_selected_item, cell)):
+		return false
+	var actor := _player.global_position + Vector3.UP * targeting.interaction_height
+	var center := _world.to_global(Vector3(cell) + Vector3.ONE * 0.5)
+	return constructing or _target.placement_path_clear(get_world_3d().direct_space_state, actor, center)
+
+
+func _build_conveyor(conveyor: VoxelBlock, cell: Vector3i, constructing: bool) -> void:
+	if _conveyor_drag.active:
+		if cell != _conveyor_drag.cell:
+			_conveyor_drag.extend_to(_world, cell, conveyor, _place_conveyor.bind(conveyor, constructing))
+		return
+	if not _conveyor_in_reach(cell, constructing):
+		return
+	if _world.block_definition_at(cell) == conveyor or _place_conveyor(cell, _rotation.preview_turns, conveyor, constructing):
+		if _place_held:
+			_conveyor_drag.begin(cell)
+
+
+func _place_conveyor(cell: Vector3i, turns: int, conveyor: VoxelBlock, constructing: bool) -> bool:
+	if _equipped_conveyor() != conveyor or not _can_place_conveyor(cell, constructing):
+		return false
+	if not _world.set_block_key(cell, conveyor.key, turns):
+		return false
+	_inventory.remove(_hotbar.active_slot(), 1)
+	return true
+
+
+func _transfer_cargo() -> void:
+	if not _target.valid or _target.prop_valid:
+		return
+	var cell := _target.cell
+	var cargo := _transport.item_at(cell)
+	if cargo != null:
+		if _inventory.room_for(cargo) > 0:
+			_inventory.add(_transport.take(cell), 1)
+	else:
+		_insert_cargo(cell)
+
+
+func _insert_cargo(cell: Vector3i) -> void:
+	if _selected_item != null and _transport.insert(cell, _selected_item):
 		_inventory.remove(_hotbar.active_slot(), 1)
 
 
@@ -758,28 +985,29 @@ func _placement_item() -> InventoryItem:
 	var item := _hotbar.active_item()
 	if item == null:
 		return null
-	var cell := _target.adjacent
+	return item if _can_place_item(item, _target.adjacent) else null
+
+
+func _can_place_item(item: InventoryItem, cell: Vector3i) -> bool:
 	var support := cell + Vector3i.DOWN
 	if item.entity_id.is_empty():
 		if _catalog.id_for(item.block_id) <= 0 or not _world.is_chunk_ready(VoxelChunkData.chunk_of(cell)) or not _world.can_edit(cell):
-			return null
+			return false
 		var current := _world.get_block_key(cell)
 		if current == ContentRegistry.normalize_id(item.block_id) or current not in [VoxelCatalog.AIR_KEY, &"core:water"]:
-			return null
+			return false
 		if not _world.planted_prop_at(support).is_empty() and _props.definition_at(support) != null:
-			return null
+			return false
 	else:
 		var definition := _entities.find(item.entity_id) as ContentScene
 		if not item.block_id.is_empty() or definition == null or not definition.has_batched_visual():
-			return null
+			return false
 		if not _world.can_plant_prop(support) or _props.definition_at(support) != null:
-			return null
+			return false
 	var block_bounds := AABB(Vector3(cell), Vector3.ONE)
 	var player_bounds := AABB(
 		_world.to_local(_player.global_position) - Vector3(0.29, 0.04, 0.29), Vector3(0.58, 1.45, 0.58)
 	)
 	if block_bounds.intersects(player_bounds):
-		return null
-	if not _target.placement_clear(get_world_3d().direct_space_state, _world, cell):
-		return null
-	return item
+		return false
+	return _target.placement_clear(get_world_3d().direct_space_state, _world, cell)

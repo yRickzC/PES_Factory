@@ -31,6 +31,7 @@ func _ready() -> void:
 	add_child(audio)
 	_add_toggle("Vídeo · Tela cheia", &"fullscreen")
 	_add_toggle("Vídeo · Sincronização vertical", &"vsync")
+	_add_toggle("Interface · Mostrar estatísticas", &"show_statistics")
 	_add_toggle("Gameplay · Prévia de posicionamento", &"placement_preview")
 	_status.custom_minimum_size.y = 20
 	add_child(_status)

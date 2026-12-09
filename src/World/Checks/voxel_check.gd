@@ -5,6 +5,8 @@ const DEMO := preload("res://src/World/demo.tscn")
 const LANDMARK_GENERATOR := preload("res://src/World/Checks/landmark_generator.gd")
 const LANDMARK_PLACEMENT := preload("res://src/World/Checks/landmark_placement.gd")
 const Hotbar := preload("res://addons/ldk/core/Inventory/slot_hotbar.gd")
+const SlotButton := preload("res://src/UI/inventory_slot_button.gd")
+const InventoryDrag := preload("res://src/UI/inventory_drag.gd")
 const CraftingQueue := preload("res://addons/ldk/core/Crafting/crafting_queue.gd")
 const CraftingRecipe := preload("res://addons/ldk/core/Crafting/crafting_recipe.gd")
 const Mining := preload("res://addons/ldk/core/Voxel/Data/voxel_mining.gd")
@@ -493,14 +495,14 @@ func _check_demo() -> void:
 	obstruction[overhang] = 0
 	obstruction[overhang + Vector3i.UP] = 0
 	_expect(world.set_blocks(obstruction), "remove the test obstruction")
-	_check_wall_cutaway(world, cutaway)
+	await _check_wall_cutaway(world, cutaway)
 	_expect(not demo.has_node("Overlay"), "tutorial overlay removed")
 	_expect(props.get_child_count() > 0 and world.get_block(Vector3i(-5, 4, -1)) == 0,
 		"trees stream independently of block data")
 	var trunk_ray := PhysicsRayQueryParameters3D.create(Vector3(-4.5, 8, -0.5), Vector3(-4.5, 4, -0.5), 4)
 	_expect(not demo.get_world_3d().direct_space_state.intersect_ray(trunk_ray).is_empty(),
 		"tree trunk has its own collider")
-	_check_flat_placement(demo, world)
+	await _check_flat_placement(demo, world)
 	_check_layer_targeting(demo, world)
 	_expect(is_equal_approx(_floor_y(demo, 2.5, 3.5), 7.5), "inclined roof")
 	_expect(is_equal_approx(_floor_y(demo, 6.5, 5.5), 4.5), "half slab")
@@ -527,18 +529,42 @@ func _check_demo() -> void:
 		_expect(root.get_texture().get_image().save_png(capture[1]) == OK, "inventory capture")
 	var slots := bag.get_node("%Slots") as GridContainer
 	var quick_slots := bag.get_node("Screen/Hotbar").get_child(0)
+	var first_bag_button := slots.get_child(0) as SlotButton
+	var destination_button := slots.get_child(7) as SlotButton
+	var timber := demo._inventory.item_at(0)
+	var first_bag_slot := demo._hotbar.size()
+	var moved_slot := first_bag_slot + 7
 	(quick_slots.get_child(0) as Button).pressed.emit()
-	(slots.get_child(0) as Button).pressed.emit()
-	(slots.get_child(0) as Button).pressed.emit()
-	(slots.get_child(7) as Button).pressed.emit()
-	var count := slots.get_child(7).get_child(1) as Label
-	var moved_slot := demo._hotbar.size() + 7
-	_expect(bag.active_slot() == moved_slot and count.text == "8" and demo._inventory.item_at(0) == null,
-		"bag receives a hotbar stack and moves it across storage slots")
+	first_bag_button.pressed.emit()
+	_expect(demo._inventory.item_at(0) == timber and demo._inventory.item_at(first_bag_slot) == null,
+		"clicking the source and destination leaves the stack in place")
+	var drag := InventoryDrag.new()
+	drag.inventory = demo._inventory
+	drag.slot = 0
+	drag.item = timber
+	first_bag_button._drop_data(Vector2.ZERO, drag)
+	drag.slot = first_bag_slot
+	destination_button._drop_data(Vector2.ZERO, drag)
+	var count := destination_button.get_child(1) as Label
+	_expect(count.text == "8" and demo._inventory.item_at(0) == null
+		and demo._inventory.item_at(first_bag_slot) == null, "dropping moves the stack across storage slots")
 	demo._inventory.remove(moved_slot, 1)
 	_expect(count.text == "7", "bag displays the updated stack after a removal")
-	var quick_button := quick_slots.get_child(7) as Button
-	(slots.get_child(7) as Button).pressed.emit()
+	drag.slot = moved_slot
+	var occupied_button := quick_slots.get_child(7) as SlotButton
+	var other := demo._inventory.item_at(7)
+	var other_count := demo._inventory.count_at(7)
+	_expect(other != null and occupied_button._can_drop_data(Vector2.ZERO, drag),
+		"a different item accepts a full stack swap")
+	occupied_button._drop_data(Vector2.ZERO, drag)
+	_expect(demo._inventory.item_at(7) == timber and demo._inventory.count_at(7) == 7
+		and demo._inventory.item_at(moved_slot) == other and demo._inventory.count_at(moved_slot) == other_count,
+		"swapping preserves both items and quantities")
+	drag.slot = 7
+	destination_button._drop_data(Vector2.ZERO, drag)
+	drag.slot = moved_slot
+	var quick_button := quick_slots.get_child(8) as SlotButton
+	quick_button._drop_data(Vector2.ZERO, drag)
 	quick_button.pressed.emit()
 	var quick_count := quick_button.get_child(1) as Label
 	_expect(quick_count.text == "7" and demo._inventory.item_at(moved_slot) == null,
@@ -711,6 +737,28 @@ func _check_flat_placement(demo: LandmarkWorld, world: VoxelWorld) -> void:
 	_expect(target.valid and target.can_place and target.adjacent == neighbor,
 		"an open side keeps its same-height placement")
 	_expect(world.set_block(neighbor, previous), "restore the ground next to the targeting fixture")
+	# A solid obstacle can intersect the actor ray while remaining outside the camera ray.
+	var obstruction := StaticBody3D.new()
+	obstruction.position = Vector3(ground) + Vector3(1.5, 1.75, 0.5)
+	var collider := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3.ONE * 0.5
+	collider.shape = box
+	obstruction.add_child(collider)
+	world.add_child(obstruction)
+	await physics_frame
+	await process_frame
+	space = demo.get_world_3d().direct_space_state
+	target.configure(obstruction.collision_layer, 0, [])
+	var blocked_actor := actor + Vector3(2.0, 0.5, 0.0)
+	target.pick(space, world, camera_ray_origin, Vector3.DOWN, blocked_actor, config, Callable())
+	_expect(target.obstructed and not target.out_of_range and target.cell == ground
+		and target.face == Vector3i.UP and not target.valid and not target.can_place,
+		"an interaction obstacle keeps the visible tile for the red grid")
+	target.pick(space, world, camera_ray_origin, Vector3.DOWN, actor, config, Callable())
+	_expect(target.valid and not target.obstructed,
+		"the same tile restores normal targeting once the interaction path is clear")
+	obstruction.free()
 
 
 func _check_layer_targeting(demo: LandmarkWorld, world: VoxelWorld) -> void:
@@ -829,6 +877,7 @@ func _check_wall_cutaway(world: VoxelWorld, cutaway: VoxelCutawayRegion) -> void
 	var feet := Vector3(center) + Vector3(0.05, 0.0, 0.05)
 	var view := Vector3(0, 27, 16.5)
 	_expect(cutaway.columns(feet, view, 1.36, 3.0).is_empty(), "outdoor one-block steps stay opaque")
+	_expect(not cutaway.touches_tall_wall(feet), "one-block steps do not start the contact cut")
 	var roof_cell := center + Vector3i.UP * 3
 	_expect(world.set_block(roof_cell, stone), "place an isolated overhead block")
 	_expect(cutaway.columns(feet, view, 1.36, 3.0).is_empty(), "an isolated block does not enclose a room")
@@ -848,9 +897,19 @@ func _check_wall_cutaway(world: VoxelWorld, cutaway: VoxelCutawayRegion) -> void
 	for cell in wall.keys():
 		wall[cell + Vector3i.UP] = stone
 	_expect(world.set_blocks(wall), "extend the outdoor walls to two blocks")
+	_expect(cutaway.touches_tall_wall(feet)
+		and not cutaway.touches_tall_wall(Vector3(center) + Vector3(0.5, 0.0, 0.5)),
+		"the contact cut starts at a tall wall and stops away from it")
+	var column_center := Vector2i(center.x, center.z)
 	for direction: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
-		var cuts := cutaway.columns(feet, Vector3(direction.x * 16.5, 27, direction.y * 16.5), 1.36, 3.0)
-		var front := Vector2i(center.x, center.z) + direction
+		var toward_camera := Vector3(direction.x * 16.5, 27, direction.y * 16.5)
+		var cuts := cutaway.columns(feet, toward_camera, 1.36, 3.0)
+		var front := column_center + direction
+		var contact := cutaway.contact_columns(feet, toward_camera, 1.36)
+		_expect(contact.get(column_center) == center.y + 2 and contact.get(front) == center.y
+			and contact.has(column_center + direction * 5) and not contact.has(column_center + direction * 6)
+			and not contact.has(column_center + Vector2i(direction.y, -direction.x)),
+			"the contact cut opens the overhead and five foreground cells, camera %s" % direction)
 		for cell in wall:
 			if cell.y > center.y:
 				continue
@@ -858,9 +917,63 @@ func _check_wall_cutaway(world: VoxelWorld, cutaway: VoxelCutawayRegion) -> void
 			var expected := center.y if column == front else VoxelCutawayRegion.UNCUT
 			_expect(cuts.get(column, VoxelCutawayRegion.UNCUT) == expected,
 				"only the front center tile is cut at %s, camera %s" % [cell, direction])
+	var support := center + Vector3i.DOWN
+	_expect(world.set_block(support, stone), "place the excavation floor")
+	if await _settle(world):
+		_check_contact_mining(world, center)
+	var distant := center + Vector3i.FORWARD * 8
+	var trench: Dictionary[Vector3i, int] = {
+		center + Vector3i.FORWARD: 0, center + Vector3i.FORWARD + Vector3i.UP: 0,
+		center + Vector3i.BACK: 0, center + Vector3i.BACK + Vector3i.UP: 0,
+		distant: stone,
+	}
+	_expect(world.set_blocks(trench), "open both ends of the trench and place a distant target")
+	if await _settle(world):
+		_check_open_trench(world, center, distant)
 	for cell in wall:
 		wall[cell] = 0
+	wall[support] = 0
+	wall[distant] = 0
 	_expect(world.set_blocks(wall), "remove the wall cutaway fixture")
+
+
+func _check_contact_mining(world: VoxelWorld, center: Vector3i) -> void:
+	var target := VoxelTargeting.new()
+	target.configure(1, 0, [])
+	var config := VoxelTargetingConfig.new()
+	var origin := world.to_global(Vector3(center) + Vector3.ONE * 0.5)
+	var actor := world.to_global(Vector3(center) + Vector3(0.5, config.interaction_height, 0.5))
+	var hidden := func(cell: Vector3i) -> bool: return cell.y >= center.y
+	var space := world.get_world_3d().direct_space_state
+	for side: Vector3i in [Vector3i.FORWARD, Vector3i.BACK, Vector3i.LEFT, Vector3i.RIGHT]:
+		var direction := (world.global_basis * Vector3(side)).normalized()
+		target.pick(space, world, origin, direction, actor, config, hidden, null, 1.25, true)
+		_expect(target.valid and target.contact_target and not target.can_place
+			and target.cell == center + side and target.face == -side,
+			"contact mining hits the neighboring collider on side %s" % side)
+		target.pick(space, world, origin, direction, actor, config, hidden, null, 1.25)
+		_expect(not target.valid and not target.contact_target,
+			"regular placement skips the visually cut wall on side %s" % side)
+	var floor_point := world.to_global(Vector3(center) + Vector3(0.5, 0.0, 0.5))
+	var look := (world.global_basis * Vector3.DOWN).normalized()
+	target.pick(space, world, floor_point - look * 32, look, actor, config, hidden, null, 64, true)
+	_expect(target.valid and target.cell == center + Vector3i.DOWN and target.face == Vector3i.UP,
+		"aiming directly at the excavation floor still lets the player dig down")
+
+
+func _check_open_trench(world: VoxelWorld, center: Vector3i, distant: Vector3i) -> void:
+	var config := VoxelTargetingConfig.new()
+	var target := VoxelTargeting.new()
+	target.configure(1, 0, [])
+	var actor := world.to_global(Vector3(center) + Vector3(0.5, config.interaction_height, 0.5))
+	var look := (world.global_basis * Vector3(0, -27, -16.5)).normalized()
+	var point := world.to_global(Vector3(distant) + Vector3(0.5, 1.0, 0.5))
+	var space := world.get_world_3d().direct_space_state
+	for contact: bool in [true, false]:
+		target.pick(space, world, point - look * 32, look, actor, config, Callable(), null, 64, contact)
+		_expect(not target.valid and target.out_of_range and not target.obstructed
+			and not target.contact_target and target.cell == distant and target.face == Vector3i.UP,
+			"aim follows the cursor and reports the distant tile from inside the trench, contact: %s" % contact)
 
 
 func _check_shadow(demo: Node3D, player: DemoVoxelPlayer) -> void:

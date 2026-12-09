@@ -47,7 +47,8 @@ float voxel_hidden(vec3 cell) {
 		return 0.0;
 	}
 	vec4 column = texelFetch(cutaway_columns, coord, 0);
-	return CUTAWAY_TRANSPARENCY * mix(step(column.r, cell.y), step(column.g, cell.y), column.b);
+	float cut = mix(step(column.r, cell.y), step(column.g, cell.y), column.b);
+	return cut * mix(CUTAWAY_TRANSPARENCY, 1.0, step(column.a, cell.y));
 }
 
 float voxel_bayer2(vec2 bit) {

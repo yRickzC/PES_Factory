@@ -5,6 +5,8 @@ extends CanvasLayer
 var _materials: Array[Material]
 var _reticle: Sprite2D
 var _range_grid: Line2D
+var _contact_color: Color
+var _blocked_color: Color
 var _preview := MeshInstance3D.new()
 var _preview_meshes: Dictionary[int, ArrayMesh] = {}
 var _shown := false
@@ -36,7 +38,9 @@ func configure(
 		Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5), Vector2(-0.5, 0.5),
 	])
 	_range_grid.closed = true
-	_range_grid.default_color = config.out_of_range_color
+	_contact_color = config.color
+	_blocked_color = config.out_of_range_color
+	_range_grid.default_color = _blocked_color
 	_range_grid.width = config.outline_width
 	_range_grid.hide()
 	add_child(_range_grid)
@@ -101,7 +105,7 @@ func update_mining_progress(cell: Vector3i, progress: float) -> void:
 
 
 func update_range_grid(target: VoxelTargeting, camera: Camera3D, enabled: bool) -> void:
-	_range_grid.visible = enabled and target.out_of_range
+	_range_grid.visible = enabled and (target.out_of_range or target.obstructed or target.contact_target)
 	if not _range_grid.visible:
 		return
 	var world := _preview.get_parent() as Node3D
@@ -113,7 +117,31 @@ func update_range_grid(target: VoxelTargeting, camera: Camera3D, enabled: bool) 
 	var screen := camera.unproject_position(world.to_global(center))
 	var x := camera.unproject_position(world.to_global(center + across)) - screen
 	var y := camera.unproject_position(world.to_global(center + vertical)) - screen
-	var projection := Transform2D(x, y, screen)
+	if target.contact_target and absf(x.cross(y)) < 1.0:
+		# A side parallel to the camera ray has no screen area. Outline its tile top.
+		center = Vector3(target.cell) + Vector3(0.5, 1.0, 0.5)
+		screen = camera.unproject_position(world.to_global(center))
+		x = camera.unproject_position(world.to_global(center + Vector3.RIGHT)) - screen
+		y = camera.unproject_position(world.to_global(center + Vector3.BACK)) - screen
+	_draw_grid(Transform2D(x, y, screen), target.contact_target)
+
+
+func update_cell_grid(camera: Camera3D, cell: Vector3i, height: float, enabled: bool, allowed: bool) -> void:
+	_range_grid.visible = enabled
+	if not enabled:
+		return
+	var world := _preview.get_parent() as Node3D
+	var center := world.to_global(Vector3(cell) + Vector3(0.5, height, 0.5))
+	var screen := camera.unproject_position(center)
+	var x := camera.unproject_position(center + world.global_basis.x) - screen
+	var y := camera.unproject_position(center + world.global_basis.z) - screen
+	_draw_grid(Transform2D(x, y, screen), allowed)
+
+
+func _draw_grid(projection: Transform2D, allowed: bool) -> void:
+	var color := _contact_color if allowed else _blocked_color
+	if _range_grid.default_color != color:
+		_range_grid.default_color = color
 	if _range_grid.transform != projection:
 		_range_grid.transform = projection
 
@@ -122,7 +150,7 @@ func update_target(target: VoxelTargeting, screen: Vector2, enabled: bool) -> vo
 	_reticle.visible = enabled and _reticle.texture != null
 	if _reticle.visible:
 		_reticle.position = screen.round()
-	var show_target := enabled and target.valid
+	var show_target := enabled and target.valid and not target.contact_target
 	var plane := target.normal.dot(target.local_point - Vector3(target.cell))
 	if show_target == _shown and (
 		not show_target or (_cell == target.cell and _normal.is_equal_approx(target.normal)

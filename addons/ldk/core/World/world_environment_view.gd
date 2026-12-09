@@ -55,6 +55,18 @@ func _create_night_tint() -> void:
 	_night_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
+func get_time_of_day() -> float:
+	return _phase * 24.0
+
+
+func set_time_of_day(hour: float) -> void:
+	if not is_finite(hour):
+		return
+	_phase = fposmod(hour / 24.0, 1.0)
+	if _settings != null and _settings.cycle_enabled:
+		_update_lighting()
+
+
 func _process(delta: float) -> void:
 	_phase = fposmod(_phase + delta / maxf(1.0, _settings.cycle_duration), 1.0)
 	_update_lighting()

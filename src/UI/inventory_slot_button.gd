@@ -1,6 +1,9 @@
 extends Button
 
+const Drag = preload("res://src/UI/inventory_drag.gd")
+
 var _inventory: SlotInventory
+var loadout: PlayerLoadout
 var _slot: int
 var _icon := TextureRect.new()
 var _count := Label.new()
@@ -52,20 +55,28 @@ func _get_drag_data(_at: Vector2) -> Variant:
 		var preview := Label.new()
 		preview.text = item.title
 		set_drag_preview(preview)
-	return {"inventory": _inventory, "slot": _slot, "item": item}
+	var drag := Drag.new()
+	drag.inventory = _inventory
+	drag.slot = _slot
+	drag.item = item
+	return drag
 
 
 func _can_drop_data(_at: Vector2, data: Variant) -> bool:
-	if not data is Dictionary or data.get("inventory") != _inventory or not data.get("slot") is int:
+	var drag := data as Drag
+	if drag == null:
 		return false
-	var source: int = data["slot"]
-	var item := _inventory.item_at(source)
-	if source == _slot or item == null or item != data.get("item"):
+	if loadout != null and drag.loadout == loadout:
+		return loadout.can_remove_to(_inventory, _slot, drag.anchor, drag.item, true)
+	if drag.inventory != _inventory:
 		return false
-	var destination := _inventory.item_at(_slot)
-	return destination == null or (destination.id == item.id and _inventory.count_at(_slot) < destination.stack_limit)
+	return _inventory.item_at(drag.slot) == drag.item and _inventory.can_move(drag.slot, _slot)
 
 
 func _drop_data(at: Vector2, data: Variant) -> void:
 	if _can_drop_data(at, data):
-		_inventory.move(data["slot"], _slot)
+		var drag := data as Drag
+		if loadout != null and drag.loadout == loadout:
+			loadout.remove_to(_inventory, _slot, drag.anchor, drag.item, true)
+		else:
+			_inventory.move(drag.slot, _slot)

@@ -30,6 +30,13 @@ static func preview_surface(block: VoxelCatalog.BakedBlock, connections := 0) ->
 			if block.slot == 1:
 				key |= BLEND_BIT
 			mesher._add_quad(side, 0, Rect2i(0, 0, 1, 1), key)
+			if (side == TOP_SIDE or side == TOP_SIDE + 1) and block.cube_turns != 0:
+				var surface := mesher._result.surfaces[block.slot]
+				for index in range(surface.uv.size() - 4, surface.uv.size()):
+					var uv := surface.uv[index]
+					for turn in block.cube_turns:
+						uv = Vector2(1.0 - uv.y, uv.x)
+					surface.uv[index] = uv
 	else:
 		var model := block.visual_for(connections)
 		if model != null:
@@ -42,19 +49,22 @@ func build(
 	neighbors: Array[VoxelChunkData],
 	catalog: VoxelCatalog,
 	cancel: VoxelCancellation,
-	greedy := true
+	greedy := true,
+	orientations: Array[PackedByteArray] = []
 ) -> VoxelMeshPayload:
+	var packed := orientations[0] if not orientations.is_empty() else PackedByteArray()
+	var rotated := not packed.is_empty()
 	var uniform := center.uniform_id()
 	if uniform == 0:
 		return _result
 	var boundary_only := false
-	if uniform > 0:
+	if uniform > 0 and not rotated:
 		var block := catalog.block(uniform)
 		boundary_only = (
 			(not block.cube or block.opaque_sides == 63 or block.merge_group != 0)
 			and block.visual == null and block.collision == null
 		)
-		if boundary_only and _uniform_hidden(block, neighbors, catalog):
+		if boundary_only and _uniform_hidden(block, neighbors, catalog, orientations):
 			return _result
 	_masks.resize(6 * VOLUME)
 	_slices.resize(6 * SIZE)
@@ -66,9 +76,11 @@ func build(
 				var cell := Vector3i(x, y, z)
 				if boundary_only and x > 0 and x < 15 and y > 0 and y < 15 and z > 0 and z < 15:
 					continue
-				var id := center.id_at(VoxelChunkData.index_of(cell))
+				var index := VoxelChunkData.index_of(cell)
+				var id := center.id_at(index)
 				if id != 0:
-					_add_cell(cell, catalog.block(id), center, neighbors, catalog, boundary_only)
+					var block := catalog.block(id, VoxelChunkData.turns_at(packed, index) if rotated else 0)
+					_add_cell(cell, block, center, neighbors, catalog, boundary_only, orientations)
 	for side in 6:
 		if cancel.is_cancelled():
 			return null
@@ -79,11 +91,12 @@ func build(
 
 
 func _uniform_hidden(
-	block: VoxelCatalog.BakedBlock, neighbors: Array[VoxelChunkData], catalog: VoxelCatalog
+	block: VoxelCatalog.BakedBlock, neighbors: Array[VoxelChunkData], catalog: VoxelCatalog,
+	orientations: Array[PackedByteArray]
 ) -> bool:
 	for side in 6:
 		var id := neighbors[side].uniform_id()
-		if id < 0:
+		if id < 0 or (not orientations.is_empty() and not orientations[side + 1].is_empty()):
 			return false
 		var neighbor := catalog.block(id)
 		var opposite := 1 << (side ^ 1)
@@ -100,7 +113,8 @@ func _add_cell(
 	center: VoxelChunkData,
 	neighbors: Array[VoxelChunkData],
 	catalog: VoxelCatalog,
-	boundary_only: bool
+	boundary_only: bool,
+	orientations: Array[PackedByteArray]
 ) -> void:
 	var hidden_visual := 0
 	var hidden_collision := 0
@@ -118,7 +132,11 @@ func _add_cell(
 		if outside:
 			adjacent[axis] &= 15
 			data = neighbors[side]
-		var neighbor := catalog.block(data.id_at(VoxelChunkData.index_of(adjacent)))
+		var adjacent_index := VoxelChunkData.index_of(adjacent)
+		var turns := 0
+		if not orientations.is_empty():
+			turns = VoxelChunkData.turns_at(orientations[side + 1 if outside else 0], adjacent_index)
+		var neighbor := catalog.block(data.id_at(adjacent_index), turns)
 		if connects and axis != Vector3i.AXIS_Y and block.connects_to(neighbor):
 			connections |= 1 << side
 		var opposite := 1 << (side ^ 1)
@@ -149,7 +167,7 @@ func _add_cell(
 		if _masks[top_index] & COLLISION_BIT:
 			_styled_collision_slices |= 1 << cell.y
 	if block.visual != null:
-		_add_model(block.visual_for(connections), Vector3(cell), hidden_visual, block.slot)
+		_add_model(block.visual_for(connections), Vector3(cell), hidden_visual, block.slot, block.conveyor_speed)
 	if block.collision != null:
 		_add_model(block.collision_for(connections), Vector3(cell), hidden_collision, -1)
 
@@ -258,7 +276,7 @@ static func project_uv(point: Vector3, axis: int) -> Vector2:
 		_: return Vector2(point.x, -point.y)
 
 
-func _add_model(model: VoxelModel, offset: Vector3, hidden: int, slot: int) -> void:
+func _add_model(model: VoxelModel, offset: Vector3, hidden: int, slot: int, speed := 0.0) -> void:
 	for triangle in model.boundaries.size():
 		var side := model.boundaries[triangle]
 		if side >= 0 and (hidden & (1 << side)) != 0:
@@ -274,7 +292,7 @@ func _add_model(model: VoxelModel, offset: Vector3, hidden: int, slot: int) -> v
 		else:
 			var surface := _result.surfaces[slot]
 			var normal := (c - a).cross(b - a).normalized()
-			var tile := Vector2(model.runtime_tiles[triangle], 0)
+			var tile := Vector2(model.runtime_tiles[triangle], -speed if normal.y > 0.9 else 0.0)
 			var first := surface.vertices.size()
 			surface.add_vertex(a, normal, model.uv[start], tile)
 			surface.add_vertex(b, normal, model.uv[start + 1], tile)

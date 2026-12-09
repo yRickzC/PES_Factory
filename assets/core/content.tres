@@ -76,6 +76,7 @@
 [ext_resource type="Resource" path="res://assets/core/CraftingTags/wood.tres" id="crafting_wood"]
 [ext_resource type="Resource" path="res://assets/core/CraftingTags/stone.tres" id="crafting_stone"]
 [ext_resource type="Resource" path="res://assets/core/CraftingTags/roof.tres" id="crafting_roof"]
+[ext_resource type="Resource" path="res://assets/core/CraftingTags/equipment.tres" id="crafting_equipment"]
 [ext_resource type="Resource" path="res://assets/core/Recipes/timber.tres" id="recipe_timber"]
 [ext_resource type="Resource" path="res://assets/core/Recipes/slab.tres" id="recipe_slab"]
 [ext_resource type="Resource" path="res://assets/core/Recipes/stairs.tres" id="recipe_stairs"]
@@ -86,6 +87,34 @@
 [ext_resource type="Resource" path="res://assets/core/Recipes/roof_reversed.tres" id="recipe_roof_reversed"]
 [ext_resource type="Resource" path="res://assets/core/Recipes/pickaxe.tres" id="recipe_pickaxe"]
 [ext_resource type="Resource" path="res://assets/core/Recipes/sword.tres" id="recipe_sword"]
+[ext_resource type="Resource" path="res://assets/core/Items/stone_helmet.tres" id="item_stone_helmet"]
+[ext_resource type="Resource" path="res://assets/core/Recipes/stone_helmet.tres" id="recipe_stone_helmet"]
+[ext_resource type="Texture2D" path="res://assets/core/textures/stone_helmet.tres" id="texture_stone_helmet"]
+[ext_resource type="Resource" path="res://assets/core/Items/stone_chest.tres" id="item_stone_chest"]
+[ext_resource type="Resource" path="res://assets/core/Recipes/stone_chest.tres" id="recipe_stone_chest"]
+[ext_resource type="Texture2D" path="res://assets/core/textures/stone_chest.tres" id="texture_stone_chest"]
+[ext_resource type="Resource" path="res://assets/core/Items/stone_leggings.tres" id="item_stone_leggings"]
+[ext_resource type="Resource" path="res://assets/core/Recipes/stone_leggings.tres" id="recipe_stone_leggings"]
+[ext_resource type="Texture2D" path="res://assets/core/textures/stone_leggings.tres" id="texture_stone_leggings"]
+[ext_resource type="Resource" path="res://assets/core/Items/stone_boots.tres" id="item_stone_boots"]
+[ext_resource type="Resource" path="res://assets/core/Recipes/stone_boots.tres" id="recipe_stone_boots"]
+[ext_resource type="Texture2D" path="res://assets/core/textures/stone_boots.tres" id="texture_stone_boots"]
+[ext_resource type="Resource" path="res://assets/core/Items/bumble_cell.tres" id="item_bumble_cell"]
+[ext_resource type="Resource" path="res://assets/core/Recipes/bumble_cell.tres" id="recipe_bumble_cell"]
+[ext_resource type="Texture2D" path="res://assets/core/textures/bumble_cell.tres" id="texture_bumble_cell"]
+[ext_resource type="Resource" path="res://assets/core/Items/bumble_coil.tres" id="item_bumble_coil"]
+[ext_resource type="Resource" path="res://assets/core/Recipes/bumble_coil.tres" id="recipe_bumble_coil"]
+[ext_resource type="Texture2D" path="res://assets/core/textures/bumble_coil.tres" id="texture_bumble_coil"]
+[ext_resource type="Resource" path="res://assets/core/Items/bumble_core.tres" id="item_bumble_core"]
+[ext_resource type="Resource" path="res://assets/core/Recipes/bumble_core.tres" id="recipe_bumble_core"]
+[ext_resource type="Texture2D" path="res://assets/core/textures/bumble_core.tres" id="texture_bumble_core"]
+[ext_resource type="Resource" path="res://assets/core/Items/bumble_reactor.tres" id="item_bumble_reactor"]
+[ext_resource type="Resource" path="res://assets/core/Recipes/bumble_reactor.tres" id="recipe_bumble_reactor"]
+[ext_resource type="Texture2D" path="res://assets/core/textures/bumble_reactor.tres" id="texture_bumble_reactor"]
+
+[ext_resource type="Resource" path="res://assets/core/Blocks/conveyor.tres" id="block_conveyor"]
+[ext_resource type="Resource" path="res://assets/core/Items/conveyor.tres" id="item_conveyor"]
+[ext_resource type="Resource" path="res://assets/core/Recipes/conveyor.tres" id="recipe_conveyor"]
 
 [resource]
 script = ExtResource("pack")
@@ -117,13 +146,24 @@ blocks = Array[ExtResource("block_definition")]([
   ExtResource("block_missing_block"),
   ExtResource("block_grass_flecked"),
   ExtResource("block_earth_pebbled"),
-  ExtResource("block_stone_mottled")
+  ExtResource("block_stone_mottled"),
+  ExtResource("block_conveyor")
 ])
 textures = Dictionary[StringName, Texture2D]({
 &"core:pickaxe": ExtResource("texture_pickaxe"),
-&"core:sword": ExtResource("texture_sword")
+&"core:sword": ExtResource("texture_sword"),
+&"core:stone_helmet": ExtResource("texture_stone_helmet"),
+&"core:stone_chest": ExtResource("texture_stone_chest"),
+&"core:stone_leggings": ExtResource("texture_stone_leggings"),
+&"core:stone_boots": ExtResource("texture_stone_boots"),
+&"core:bumble_cell": ExtResource("texture_bumble_cell"),
+&"core:bumble_coil": ExtResource("texture_bumble_coil"),
+&"core:bumble_core": ExtResource("texture_bumble_core"),
+&"core:bumble_reactor": ExtResource("texture_bumble_reactor")
 })
 deferred_textures = Dictionary[StringName, String]({
+&"core:conveyor_surface": "res://assets/core/textures/conveyor_surface.png",
+&"core:conveyor_frame": "res://assets/core/textures/conveyor_frame.png",
 &"core:grass": "res://assets/core/textures/grass.png",
 &"core:grass_edge": "res://assets/core/textures/grass_edge.png",
 &"core:earth": "res://assets/core/textures/earth.png",
@@ -161,7 +201,17 @@ deferred_textures = Dictionary[StringName, String]({
 &"core:earth_pebbled": "res://assets/core/textures/earth_pebbled.png",
 &"core:stone_mottled": "res://assets/core/textures/stone_mottled.png"
 })
-items = Array[ExtResource("item")]([ExtResource("item_grass"), ExtResource("item_earth"), ExtResource("item_stone"), ExtResource("item_sand"), ExtResource("item_moss"), ExtResource("item_water"), ExtResource("item_timber"), ExtResource("item_slab"), ExtResource("item_stairs"), ExtResource("item_roof"), ExtResource("item_roof_reversed"), ExtResource("item_fence"), ExtResource("item_log"), ExtResource("item_leaves"), ExtResource("item_paving"), ExtResource("item_wall"), ExtResource("item_clay"), ExtResource("item_plaster"), ExtResource("item_sill"), ExtResource("item_window"), ExtResource("item_flower_gold"), ExtResource("item_flower_rose"), ExtResource("item_flower_lilac"), ExtResource("item_pickaxe"), ExtResource("item_sword")])
+items = Array[ExtResource("item")]([ExtResource("item_grass"), ExtResource("item_earth"), ExtResource("item_stone"), ExtResource("item_sand"), ExtResource("item_moss"), ExtResource("item_water"), ExtResource("item_timber"), ExtResource("item_slab"), ExtResource("item_stairs"), ExtResource("item_roof"), ExtResource("item_roof_reversed"), ExtResource("item_fence"), ExtResource("item_log"), ExtResource("item_leaves"), ExtResource("item_paving"), ExtResource("item_wall"), ExtResource("item_clay"), ExtResource("item_plaster"), ExtResource("item_sill"), ExtResource("item_window"), ExtResource("item_flower_gold"), ExtResource("item_flower_rose"), ExtResource("item_flower_lilac"), ExtResource("item_pickaxe"), ExtResource("item_sword"),
+  ExtResource("item_stone_helmet"),
+  ExtResource("item_stone_chest"),
+  ExtResource("item_stone_leggings"),
+  ExtResource("item_stone_boots"),
+  ExtResource("item_bumble_cell"),
+  ExtResource("item_bumble_coil"),
+  ExtResource("item_bumble_core"),
+  ExtResource("item_bumble_reactor"),
+  ExtResource("item_conveyor")
+])
 entities = Dictionary[StringName, ExtResource("scene_definition")]({
 &"core:tree": ExtResource("tree"),
 &"core:tree_broadleaf": ExtResource("entity_tree_broadleaf"),
@@ -176,5 +226,15 @@ entities = Dictionary[StringName, ExtResource("scene_definition")]({
 &"core:mountain_boulder": ExtResource("entity_mountain_boulder")
 })
 biomes = Array[ExtResource("biome")]([ExtResource("biome_meadow"), ExtResource("biome_forest"), ExtResource("biome_desert"), ExtResource("biome_mountain")])
-recipes = Array[ExtResource("recipe")]([ExtResource("recipe_timber"), ExtResource("recipe_slab"), ExtResource("recipe_stairs"), ExtResource("recipe_fence"), ExtResource("recipe_paving"), ExtResource("recipe_wall"), ExtResource("recipe_roof"), ExtResource("recipe_roof_reversed"), ExtResource("recipe_pickaxe"), ExtResource("recipe_sword")])
-crafting_tags = Array[ExtResource("crafting_tag")]([ExtResource("crafting_wood"), ExtResource("crafting_stone"), ExtResource("crafting_roof")])
+recipes = Array[ExtResource("recipe")]([ExtResource("recipe_timber"), ExtResource("recipe_slab"), ExtResource("recipe_stairs"), ExtResource("recipe_fence"), ExtResource("recipe_paving"), ExtResource("recipe_wall"), ExtResource("recipe_roof"), ExtResource("recipe_roof_reversed"), ExtResource("recipe_pickaxe"), ExtResource("recipe_sword"),
+  ExtResource("recipe_stone_helmet"),
+  ExtResource("recipe_stone_chest"),
+  ExtResource("recipe_stone_leggings"),
+  ExtResource("recipe_stone_boots"),
+  ExtResource("recipe_bumble_cell"),
+  ExtResource("recipe_bumble_coil"),
+  ExtResource("recipe_bumble_core"),
+  ExtResource("recipe_bumble_reactor"),
+  ExtResource("recipe_conveyor")
+])
+crafting_tags = Array[ExtResource("crafting_tag")]([ExtResource("crafting_wood"), ExtResource("crafting_stone"), ExtResource("crafting_roof"), ExtResource("crafting_equipment")])

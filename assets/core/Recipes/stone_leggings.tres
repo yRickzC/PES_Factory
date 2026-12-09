@@ -1,0 +1,13 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ldk/core/Crafting/crafting_recipe.gd" id="recipe"]
+
+[resource]
+script = ExtResource("recipe")
+id = &"core:stone_leggings"
+tag = &"core:equipment"
+description = "Encaixa no slot de calças. +10 de vida máxima."
+ingredients = Dictionary[StringName, int]({&"core:timber": 1, &"core:stone": 3})
+product = &"core:stone_leggings"
+product_count = 1
+seconds = 1.0

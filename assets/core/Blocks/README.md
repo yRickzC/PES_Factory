@@ -7,3 +7,5 @@ Cada definição de bloco tem um `.tres` associado ao manifesto `../content.tres
 `grass_flecked.tres`, `earth_pebbled.tres` e `stone_mottled.tres` definem variantes usadas na geração. Elas conservam as propriedades e recompensas do terreno base e resolvem seus próprios tiles pelo manifesto.
 
 Grama, terra, pedra, areia, musgo e suas variações naturais usam rotações de topo a cada quarto de volta. Os Resources principais da grama e da pedra também alternam variantes de textura.
+
+`conveyor.tres` registra a esteira com transporte configurável. `conveyor_rotation.tres` é seu componente compartilhado de rotação.

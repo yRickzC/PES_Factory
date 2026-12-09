@@ -23,6 +23,10 @@ const Action = preload("res://addons/ldk/core/Settings/game_action_definition.gd
 ## Sincroniza a apresentação ao monitor, quando suportado.
 @export var vsync := true
 
+@export_group("Interface")
+## Exibe as coordenadas do jogador e o horário do mundo durante a partida.
+@export var show_statistics := false
+
 @export_group("Gameplay")
 ## Exibe o fantasma do item antes de posicioná-lo no mundo.
 @export var placement_preview := true

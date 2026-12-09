@@ -36,7 +36,7 @@ enum CornerPriority { NEAREST, X_AXIS, Z_AXIS }
 @export var style := Style.OUTLINE_AND_FILL
 ## Cor do contorno e do preenchimento sobre o bloco selecionado.
 @export var color := Color("#ffe49b")
-## Cor do contorno quando a célula sob a mira está fora do alcance.
+## Cor do contorno quando o alvo está fora do alcance ou a interação está obstruída.
 @export var out_of_range_color := Color("#ff4545")
 ## Opacidade geral do destaque. Multiplica também a intensidade do preenchimento.
 @export_range(0.0, 1.0, 0.01) var opacity := 0.85

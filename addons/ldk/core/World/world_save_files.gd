@@ -25,7 +25,9 @@ static func load_world(path: String, identity: Array) -> Dictionary:
 			return {"error": ERR_FILE_UNRECOGNIZED}
 		if not data.get("player") is Dictionary or not data.get("regions") is Dictionary:
 			continue
-		if not VoxelWorldData.is_persistent_value(data.player):
+		var world: Variant = data.get("world", {})
+		if not world is Dictionary or not VoxelWorldData.is_persistent_value(world) \
+			or not VoxelWorldData.is_persistent_value(data.player):
 			continue
 		var edits: Variant = _load_regions(path, data.regions)
 		if edits != null:
@@ -33,7 +35,10 @@ static func load_world(path: String, identity: Array) -> Dictionary:
 	return {"error": ERR_FILE_CORRUPT if found else OK}
 
 
-static func commit(path: String, previous: Dictionary, identity: Array, chunks: Dictionary, player: Dictionary) -> Dictionary:
+static func commit(
+	path: String, previous: Dictionary, identity: Array, chunks: Dictionary,
+	player: Dictionary, world: Dictionary = {}
+) -> Dictionary:
 	var revision: int = previous.get("revision", 0) + 1
 	var old_index: Dictionary = previous.get("regions", {})
 	var next_index := old_index.duplicate()
@@ -74,7 +79,8 @@ static func commit(path: String, previous: Dictionary, identity: Array, chunks: 
 		created.append(file)
 		next_index[region] = token
 
-	var next := {"format": FORMAT, "revision": revision, "identity": identity, "regions": next_index, "player": player}
+	var next := {"format": FORMAT, "revision": revision, "identity": identity,
+		"regions": next_index, "player": player, "world": world}
 	if error == OK:
 		var slot := _commit_path(path, revision & 1)
 		var replaced: Variant = _read(slot)

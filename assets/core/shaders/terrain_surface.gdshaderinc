@@ -16,13 +16,15 @@ uniform float ledge_contrast : hint_range(0.0, 0.5, 0.01) = 0.24;
 varying flat float tile_layer;
 varying flat int ledge_sides;
 varying flat int top_style;
+varying flat float conveyor_speed;
 varying float upness;
 varying float elevation;
 
 void vertex() {
 	vec4 world_position = MODEL_MATRIX * vec4(VERTEX, 1.0);
 	tile_layer = UV2.x;
-	int markings = int(UV2.y);
+	int markings = int(max(UV2.y, 0.0));
+	conveyor_speed = max(-UV2.y, 0.0);
 	ledge_sides = markings & 63;
 	top_style = markings >> 6;
 	upness = normalize(MODEL_NORMAL_MATRIX * NORMAL).y;
@@ -57,7 +59,11 @@ void fragment() {
 		discard;
 	}
 #endif
-	vec3 sample_position = voxel_tile_sample(UV, tile_layer, top_style, cell);
+	vec2 tile_uv = UV;
+	if (conveyor_speed > 0.0) {
+		tile_uv.y -= floor(TIME * conveyor_speed * 16.0) / 16.0;
+	}
+	vec3 sample_position = voxel_tile_sample(tile_uv, tile_layer, top_style, cell);
 	vec3 tile = texture(tile_layers, sample_position).rgb;
 #ifdef VOXEL_BLUR_PASS
 	tile = voxel_blur_tile(tile_layers, sample_position, tile);

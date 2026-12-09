@@ -7,3 +7,5 @@ As edições exportadas usam `namespace:nome`. A restauração aceita referênci
 `VoxelWorld` exporta e restaura registros de bloco, objeto e componente por chunk. Emite `persistence_changed` após alterações persistentes e `chunk_unloaded` ao descarregar o chunk. O sistema de save usa esses sinais para acompanhar alterações sem consultar a View.
 
 Use `set_persistent_component_state(cell, id, state)` para guardar um estado individual e `persistent_component_states(cell)` para consultá-lo. O ID usa o namespace da definição que possui o estado. Guarde apenas valores simples. Passe `null` para remover o estado. Substituir o bloco ou remover o objeto também remove o estado correspondente.
+
+A rotação invalida a malha e a colisão do chunk da célula e de vizinhos que compartilhem a borda afetada. `set_block_orientation` também permite definir a direção diretamente, com invalidação e sinal `block_rotated` somente quando o valor muda. O sinal permite atualizar as conexões próximas.

@@ -25,15 +25,21 @@ static func register_into(registry: ContentRegistry) -> void:
 	_register(registry, &"ldk:drops", "Drops", "Comportamento",
 		"Lista os itens e as quantidades entregues ao quebrar o bloco.",
 		"Conecte ao Breakable para definir as recompensas de mineração.", ContentDrops.new())
+	_register(registry, &"ldk:loadout_equipment", "Armadura e Bumbles", "Equipamentos",
+		"Define a categoria, as dimensões e os efeitos de uma peça.",
+		"Associe a um item para habilitar sua instalação no inventário.", LoadoutEquipment.new(), &"item")
+	_register(registry, &"ldk:equipment_attribute_bonus", "Bônus de atributos", "Equipamentos",
+		"Incrementa a vida e a mana máximas enquanto a peça estiver instalada.",
+		"Adicione aos efeitos de uma peça de armadura ou módulo.", EquipmentAttributeBonus.new(), &"equipment")
 
 
 static func _register(registry: ContentRegistry, id: StringName, display_name: String, category: String,
-		description: String, purpose: String, prototype: Resource) -> void:
+		description: String, purpose: String, prototype: Resource, target: StringName = &"block") -> void:
 	var definition := ContentComponentType.new()
 	definition.display_name = display_name
 	definition.category = category
 	definition.description = description
 	definition.purpose = purpose
 	definition.prototype = prototype
-	definition.targets.append(&"block")
+	definition.targets.append(target)
 	registry.register(id, definition)

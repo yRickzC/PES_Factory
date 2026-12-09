@@ -1,0 +1,69 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://src/UI/player_status_view.gd" id="1_script"]
+[ext_resource type="Script" path="res://src/UI/player_status_meter.gd" id="2_meter"]
+
+[sub_resource type="LabelSettings" id="MeterValue"]
+font_size = 10
+font_color = Color(1, 0.98, 0.9, 1)
+outline_size = 2
+outline_color = Color(0.13, 0.21, 0.24, 1)
+
+[node name="PlayerStatus" type="CanvasLayer"]
+script = ExtResource("1_script")
+
+[node name="Meters" type="VBoxContainer" parent="."]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -176.0
+offset_top = 10.0
+offset_right = -12.0
+offset_bottom = 52.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="Health" type="Control" parent="Meters"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(100, 20)
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("2_meter")
+
+[node name="HealthValue" type="Label" parent="Meters/Health"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_right = -20.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+label_settings = SubResource("MeterValue")
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Mana" type="Control" parent="Meters"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(100, 20)
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("2_meter")
+symbol = 1
+fill_color = Color(0.20, 0.43, 0.70, 1)
+
+[node name="ManaValue" type="Label" parent="Meters/Mana"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_right = -20.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+label_settings = SubResource("MeterValue")
+horizontal_alignment = 1
+vertical_alignment = 1

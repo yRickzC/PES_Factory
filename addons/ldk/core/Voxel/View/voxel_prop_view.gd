@@ -6,6 +6,7 @@ signal prop_removed(support: Vector3i)
 
 const PropBatch = preload("res://addons/ldk/core/Voxel/View/voxel_prop_batch.gd")
 const PROP_BLUR = preload("res://addons/ldk/core/Voxel/View/voxel_prop_blur.gdshader")
+const PROP_OUTLINE = preload("res://addons/ldk/core/Voxel/View/voxel_prop_outline.gdshader")
 
 var _world: VoxelWorld
 var _instantiate: Callable
@@ -23,9 +24,14 @@ var _quads: Dictionary[ContentSceneVisual, QuadMesh] = {}
 var _chunk_batches: Dictionary[Vector3i, Dictionary] = {}
 var _batch_slots: Dictionary[Vector3i, int] = {}
 var _batch_extent := Vector2.ZERO
-var _highlight_support: Variant = null
+var _highlight_support: Vector3i
+var _highlight_active := false
 var _highlight_tint := Color.WHITE
 var _sprite_color := Color.WHITE
+var _outline_material: ShaderMaterial
+var _outline_sprite: Sprite3D
+var _previous_overlay: Material
+var _outline_mesh: MeshInstance3D
 var _preview: MeshInstance3D
 var _preview_material: StandardMaterial3D
 
@@ -131,22 +137,34 @@ func body_hit(body: Node, depth: float) -> Dictionary:
 	return {"support": support, "depth": depth, "root": root}
 
 
+func owns_collider(support: Vector3i, body: Node) -> bool:
+	var root := _instances.get(support) as Node3D
+	return root != null and body != null and (body == root or root.is_ancestor_of(body))
+
+
 func targeting_sprite_at(support: Vector3i) -> Sprite3D:
 	return _target_sprites.get(support)
 
 
-func set_highlight(support: Variant, tint: Color = Color.WHITE) -> void:
-	if support == _highlight_support and tint == _highlight_tint:
+func set_highlight(support: Vector3i, tint: Color = Color.WHITE) -> void:
+	if _highlight_active and support == _highlight_support and tint == _highlight_tint:
 		return
-	if support != _highlight_support:
-		if _highlight_support != null:
-			_tint_prop(_highlight_support, Color.WHITE)
+	if not _highlight_active or support != _highlight_support:
+		clear_highlight()
+		_highlight_active = true
 		_highlight_support = support
-		var sprite: Sprite3D = _target_sprites.get(support) if support != null else null
+		var sprite: Sprite3D = _target_sprites.get(support)
 		_sprite_color = sprite.modulate if sprite != null else Color.WHITE
+		_show_outline(support)
 	_highlight_tint = tint
-	if support != null:
-		_tint_prop(support, tint)
+	_tint_prop(support, tint)
+
+
+func clear_highlight() -> void:
+	if _highlight_active:
+		_tint_prop(_highlight_support, Color.WHITE)
+		_clear_outline()
+		_highlight_active = false
 
 
 func _tint_prop(support: Vector3i, tint: Color) -> void:
@@ -154,6 +172,54 @@ func _tint_prop(support: Vector3i, tint: Color) -> void:
 		_batch_for(support).multimesh.set_instance_color(_batch_slots[support], tint)
 	elif _target_sprites.has(support):
 		_target_sprites[support].modulate = _sprite_color * tint
+
+
+func _clear_outline() -> void:
+	if is_instance_valid(_outline_sprite):
+		_outline_sprite.material_overlay = _previous_overlay
+	_outline_sprite = null
+	_previous_overlay = null
+	if _outline_mesh != null:
+		_outline_mesh.hide()
+
+
+func _show_outline(support: Vector3i) -> void:
+	var sprite: Sprite3D = _target_sprites.get(support)
+	var batch := _batch_for(support) if _batch_slots.has(support) else null
+	if sprite == null and batch == null:
+		return
+	var texture := sprite.texture if sprite != null else batch.texture
+	var atlas := texture as AtlasTexture
+	if atlas != null:
+		texture = atlas.atlas
+	if texture == null:
+		return
+	var texture_bounds := Rect2(Vector2.ZERO, texture.get_size())
+	var frame := _sprite_frame(sprite).intersection(texture_bounds) if sprite != null else texture_bounds
+	if not frame.has_area():
+		return
+	if _outline_material == null:
+		_outline_material = ShaderMaterial.new()
+		_outline_material.shader = PROP_OUTLINE
+		_outline_material.render_priority = 1
+	_outline_material.set_shader_parameter(&"mask_texture", texture)
+	_outline_material.set_shader_parameter(&"pixel_bounds", Vector4(frame.position.x, frame.position.y, frame.end.x, frame.end.y))
+	if sprite != null:
+		var strength := _cutaway.prop_transparency(support + Vector3i.UP) if _cutaway != null else 0.0
+		_outline_material.set_shader_parameter(&"opacity", 1.0 - strength)
+		_outline_sprite = sprite
+		_previous_overlay = sprite.material_overlay
+		sprite.material_overlay = _outline_material
+	else:
+		_outline_material.set_shader_parameter(&"opacity", 1.0)
+		if _outline_mesh == null:
+			_outline_mesh = MeshInstance3D.new()
+			_outline_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_outline_mesh.material_override = _outline_material
+			add_child(_outline_mesh)
+		_outline_mesh.mesh = batch.multimesh.mesh
+		_outline_mesh.transform = batch.transform * batch.multimesh.get_instance_transform(_batch_slots[support])
+		_outline_mesh.show()
 
 
 func configure(
@@ -185,6 +251,8 @@ func _update_cutaway() -> void:
 func _apply_cutaway(support: Vector3i, sprite: Sprite3D) -> void:
 	# The support is the ground block. Its top is the prop's layer, regardless of sprite height.
 	var strength := _cutaway.prop_transparency(support + Vector3i.UP)
+	if sprite == _outline_sprite:
+		_outline_material.set_shader_parameter(&"opacity", 1.0 - strength)
 	if is_zero_approx(strength):
 		if _original_materials.has(support):
 			sprite.material_override = _original_materials[support]
@@ -194,17 +262,10 @@ func _apply_cutaway(support: Vector3i, sprite: Sprite3D) -> void:
 		return
 	if not _original_materials.has(support):
 		var texture := sprite.texture
-		var frame := sprite.region_rect if sprite.region_enabled else Rect2(Vector2.ZERO, texture.get_size())
-		frame.size /= Vector2(sprite.hframes, sprite.vframes)
-		frame.position += Vector2(sprite.frame_coords) * frame.size
+		var frame := _sprite_frame(sprite)
 		if texture is AtlasTexture:
-			var atlas := texture as AtlasTexture
-			if atlas.atlas == null:
-				return
-			frame.position += atlas.region.position - atlas.margin.position
-			frame = frame.intersection(atlas.region)
-			texture = atlas.atlas
-		if not frame.has_area():
+			texture = (texture as AtlasTexture).atlas
+		if texture == null or not frame.has_area():
 			return
 		if not _blur_materials.has(texture):
 			var blur := ShaderMaterial.new()
@@ -217,6 +278,18 @@ func _apply_cutaway(support: Vector3i, sprite: Sprite3D) -> void:
 		var last := frame.end / texture.get_size()
 		sprite.set_instance_shader_parameter(&"uv_bounds", Vector4(first.x, first.y, last.x, last.y))
 	sprite.set_instance_shader_parameter(&"cut_strength", strength)
+
+
+static func _sprite_frame(sprite: Sprite3D) -> Rect2:
+	var texture := sprite.texture
+	var frame := sprite.region_rect if sprite.region_enabled else Rect2(Vector2.ZERO, texture.get_size())
+	frame.size /= Vector2(sprite.hframes, sprite.vframes)
+	frame.position += Vector2(sprite.frame_coords) * frame.size
+	if texture is AtlasTexture:
+		var atlas := texture as AtlasTexture
+		frame.position += atlas.region.position - atlas.margin.position
+		frame = frame.intersection(atlas.region)
+	return frame
 
 
 func show_placement_preview(cell: Vector3i, definition: ContentScene, opacity: float) -> void:
@@ -275,8 +348,9 @@ func _attach_planted(support: Vector3i, id: StringName) -> void:
 	for anchor in candidates:
 		if _batch_slots.has(anchor):
 			_refresh_prop(anchor)
-	if _highlight_support != null and _batch_slots.has(_highlight_support):
+	if _highlight_active and _batch_slots.has(_highlight_support):
 		_tint_prop(_highlight_support, _highlight_tint)
+		_show_outline(_highlight_support)
 
 
 func _attach_batches(coord: Vector3i, candidates: Dictionary[Vector3i, ContentScene]) -> void:
@@ -367,8 +441,8 @@ func _refresh_prop(support: Vector3i) -> void:
 
 
 func _remove_prop(support: Vector3i) -> void:
-	if support == _highlight_support:
-		set_highlight(null)
+	if _highlight_active and support == _highlight_support:
+		clear_highlight()
 	if _batch_slots.has(support):
 		if _batch_for(support).set_active(_batch_slots[support], support, false):
 			prop_removed.emit(support)

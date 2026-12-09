@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="InventoryItem" format=3]
+
+[ext_resource type="Script" path="res://addons/ldk/core/Inventory/inventory_item.gd" id="item"]
+[ext_resource type="Script" path="res://addons/ldk/core/Equipment/loadout_equipment.gd" id="wearable"]
+[ext_resource type="Script" path="res://addons/ldk/core/Equipment/equipment_attribute_bonus.gd" id="bonus"]
+
+[sub_resource type="Resource" id="effect"]
+script = ExtResource("bonus")
+max_mana = 8
+
+[sub_resource type="Resource" id="piece"]
+script = ExtResource("wearable")
+category = 0
+dimensions = Vector2i(1, 1)
+description = "Módulo para a grade Bumbles."
+effects = Array[ExtResource("bonus")]([SubResource("effect")])
+
+[resource]
+script = ExtResource("item")
+id = &"core:bumble_cell"
+title = "Célula Bumbles"
+icon_id = &"core:bumble_cell"
+stack_limit = 1
+wearable = SubResource("piece")

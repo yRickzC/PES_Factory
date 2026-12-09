@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("recipe")
 id = &"core:pickaxe"
-tag = &"core:woodworking"
+tag = &"core:equipment"
 description = "Monte uma picareta de pedra para minerar com golpes."
 ingredients = Dictionary[StringName, int]({&"core:timber": 2, &"core:stone": 2})
 product = &"core:pickaxe"

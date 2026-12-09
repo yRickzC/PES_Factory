@@ -320,8 +320,12 @@ func generate_chunk(coord: Vector3i, cancel: VoxelCancellation) -> VoxelChunkDat
 		return VoxelChunkData.new()
 	if _common_base != 0 and top < _limits.x - _deepest_soil and (_floor_id == 0 or origin.y > floor_y):
 		return VoxelChunkData.new(PackedByteArray(), _common_base)
-	var cells: Variant = PackedInt32Array() if _wide else PackedByteArray()
-	cells.resize(VoxelChunkData.VOLUME)
+	var cells := PackedByteArray()
+	var wide_cells := PackedInt32Array()
+	if _wide:
+		wide_cells.resize(VoxelChunkData.VOLUME)
+	else:
+		cells.resize(VoxelChunkData.VOLUME)
 	var first := maxi(0, floor_y - origin.y) if _floor_id != 0 else 0
 	for z in VoxelChunkData.SIZE:
 		if cancel.is_cancelled():
@@ -356,8 +360,12 @@ func generate_chunk(coord: Vector3i, cancel: VoxelCancellation) -> VoxelChunkDat
 					id = terrain.x
 				elif world_y >= column.x - soil_depth:
 					id = terrain.y
-				cells[offset + y * VoxelChunkData.AREA] = id
-	return VoxelChunkData.new(cells)
+				var index := offset + y * VoxelChunkData.AREA
+				if _wide:
+					wide_cells[index] = id
+				else:
+					cells[index] = id
+	return VoxelChunkData.new(cells, 0, wide_cells)
 
 
 func _relief_for(biome: VoxelBiome) -> VoxelBiomeRelief:

@@ -7,6 +7,8 @@ const ROOM_RADIUS := 7
 const ROOF_SEARCH := 8
 const WALL_REACH := 6
 const VIEW_REACH := 20
+const CONTACT_REACH := 5
+const CONTACT_DISTANCE := 0.375
 const DIRECTIONS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 
 var _world: VoxelWorld
@@ -32,6 +34,35 @@ func columns(
 	_walls(result, feet, center, front_step, to_camera, floor_level, head_height, covered)
 	_clear_view(result, feet, center, front_step, to_camera, floor_level, head, sprite_height, covered)
 	return result
+
+
+func touches_tall_wall(feet: Vector3) -> bool:
+	var point := Vector2(feet.x, feet.z)
+	var center := Vector2i(point.floor())
+	var fraction := point - Vector2(center)
+	var level := floori(feet.y + 0.025)
+	for direction: Vector2i in DIRECTIONS:
+		var distance := 0.5 - (fraction - Vector2.ONE * 0.5).dot(Vector2(direction))
+		if distance <= CONTACT_DISTANCE and _solid(center + direction, level + 1):
+			return true
+	return false
+
+
+func contact_columns(feet: Vector3, to_camera: Vector3, head_height: float) -> Dictionary[Vector2i, int]:
+	var cuts: Dictionary[Vector2i, int] = {}
+	var horizontal := Vector2(to_camera.x, to_camera.z).length()
+	if horizontal <= 0.001 or to_camera.y <= 0.0:
+		return cuts
+	var center := Vector2i(floori(feet.x), floori(feet.z))
+	var front := _front_step(to_camera)
+	var level := floori(feet.y + 0.025)
+	var slope := to_camera.y / horizontal
+	cuts[center] = ceili(feet.y + head_height - 0.025)
+	cuts[center + front] = level
+	for depth in range(2, CONTACT_REACH + 1):
+		# Keep the ground and low steps further ahead while opening the camera's sightline.
+		cuts[center + front * depth] = level + maxi(1, floori((depth - 1) * slope))
+	return cuts
 
 
 func _cover(

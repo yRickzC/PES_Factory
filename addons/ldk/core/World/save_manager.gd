@@ -22,7 +22,7 @@ func open(world: Save, preset_id: StringName, generator_version: int) -> Error:
 		return loaded.error
 	if loaded.has("commit"):
 		_commit = loaded.commit
-		_initial = {"player": _commit.player, "chunks": loaded.chunks}
+		_initial = {"player": _commit.player, "chunks": loaded.chunks, "world": _commit.get("world", {})}
 	else:
 		var legacy: Variant = world.read_legacy_state()
 		if legacy == null:
@@ -50,20 +50,20 @@ func request_flush() -> void:
 	_requested = true
 
 
-func process(collect_chunk: Callable, collect_player: Callable) -> Error:
+func process(collect_chunk: Callable, collect_player: Callable, collect_world := Callable()) -> Error:
 	if _thread != null and not _thread.is_alive():
 		var error := wait_for_write()
 		if error != OK:
 			return error
 	if not _requested or _thread != null:
 		return OK
-	return _start(collect_chunk, collect_player)
+	return _start(collect_chunk, collect_player, collect_world)
 
 
-func flush(collect_chunk: Callable, collect_player: Callable) -> Error:
+func flush(collect_chunk: Callable, collect_player: Callable, collect_world := Callable()) -> Error:
 	# Retry a failed async transaction with the latest snapshot.
 	wait_for_write()
-	var error := _start(collect_chunk, collect_player)
+	var error := _start(collect_chunk, collect_player, collect_world)
 	return wait_for_write() if error == OK else error
 
 
@@ -80,18 +80,20 @@ func wait_for_write() -> Error:
 	return result.error
 
 
-func _start(collect_chunk: Callable, collect_player: Callable) -> Error:
+func _start(collect_chunk: Callable, collect_player: Callable, collect_world: Callable) -> Error:
 	_requested = false
 	var player: Dictionary = collect_player.call()
-	if _dirty.is_empty() and _commit.get("player") == player:
+	var previous_world: Dictionary = _commit.get("world", {})
+	var world: Dictionary = collect_world.call() if collect_world.is_valid() else previous_world
+	if _dirty.is_empty() and _commit.get("player") == player and previous_world == world:
 		return OK
-	if not VoxelWorldData.is_persistent_value(player):
+	if not VoxelWorldData.is_persistent_value(player) or not VoxelWorldData.is_persistent_value(world):
 		return ERR_INVALID_DATA
 	var chunks := {}
 	for coord in _dirty:
 		chunks[coord] = collect_chunk.call(coord)
 	_thread = Thread.new()
-	var error := _thread.start(Files.commit.bind(_path, _commit, _identity, chunks, player), Thread.PRIORITY_LOW)
+	var error := _thread.start(Files.commit.bind(_path, _commit, _identity, chunks, player, world), Thread.PRIORITY_LOW)
 	if error != OK:
 		_thread = null
 		return error

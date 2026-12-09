@@ -1,4 +1,14 @@
-# Equipamento de mão
+# Equipamentos
+
+## Armadura e Bumbles
+
+`LoadoutEquipment` define categoria, descrição, dimensões e componentes `EquipmentAttributeBonus` de um `InventoryItem.wearable`. Capacete, peitoral, calças e botas ocupam seus slots próprios. Os Bumbles usam dimensões retangulares e uma posição na grade. Os bônus `max_hp` e `max_mana` são somados aos atributos base enquanto a peça está instalada.
+
+`PlayerLoadout` indexa as peças instaladas por `Vector2i`. A armadura usa a coluna reservada −1 e os Bumbles usam a célula superior esquerda na grade. O sistema valida categoria, limites e sobreposição, transfere uma unidade por operação e sinaliza mudanças. O save mantém pares de categoria ou célula e ID estável do item, resolvidos pelo catálogo na restauração.
+
+No arraste, uma peça instalada pode ser trocada por outra compatível quando o slot de armazenamento contém uma única unidade. Na grade, os dois módulos precisam caber nas posições resultantes, livres de sobreposição.
+
+## Equipamento de mão
 
 `HandEquipment` reúne os Resources `EquipmentAction` e `HandEquipmentVisual`. A ação configura duração, ponto de impacto, intervalo entre ataques, movimento e repetição. A aparência configura a textura, o ponto de empunhadura e a pose da mão. `VoxelMiningTool` define o trabalho de mineração por impacto. `MeleeWeapon` define dano, alcance, arco, janela ativa, tolerância a cliques antecipados e máscara física dos alvos.
 

@@ -32,15 +32,25 @@ var _image := Image.create_empty(MASK_SIZE, MASK_SIZE, false, Image.FORMAT_RGBAF
 var _texture: ImageTexture
 var _caps := ImmediateMesh.new()
 var _columns: Dictionary[Vector2i, Column] = {}
+var _contact_cuts: Dictionary[Vector2i, int] = {}
 var _origin := Vector2i.ZERO
 var _sample := Vector4i.ZERO
 var _sample_height := 0
 var _sample_view := Vector3.ZERO
+var _touching_wall := false
 var _dirty := true
 var _caps_dirty := true
 var _animating := false
 var _enabled := false
-var _construction_state: Dictionary[StringName, Variant] = {}
+var _construction_active := false
+var _construction_layer := 0
+var _construction_cut := 0
+var _construction_opacity := 0.0
+var _construction_style: ConstructionConfig.TransparencyStyle
+var _construction_reveal_front := false
+var _construction_slope := Vector2.ZERO
+var _construction_player := Vector2.ZERO
+var _construction_destination := Vector3.ZERO
 var _construction_bounds := Rect2i()
 var _construction_caps_dirty := false
 
@@ -62,7 +72,7 @@ func configure(world: VoxelWorld, materials: Array[Material], blur_pass: ShaderM
 	material_override = cap_material
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mesh = _caps
-	_image.fill(Color(UNCUT, UNCUT, 1.0, 0.0))
+	_image.fill(Color(UNCUT, UNCUT, 1.0, UNCUT))
 	_texture = ImageTexture.create_from_image(_image)
 	for material: ShaderMaterial in _materials:
 		material.set_shader_parameter(&"cutaway_soft_blur", _blur_pass != null)
@@ -82,16 +92,29 @@ func update_view(
 		floori(feet.z * 4.0), ceili(feet.y + head_height - 0.025))
 	var layer_changed := sample.y != _sample.y
 	var height_sample := floori(feet.y * 4.0)
-	if _dirty or sample != _sample or height_sample != _sample_height or not view.is_equal_approx(_sample_view):
+	var touching_wall := _region.touches_tall_wall(feet)
+	var contact_changed := false
+	if (_dirty or sample != _sample or height_sample != _sample_height
+		or not view.is_equal_approx(_sample_view) or touching_wall != _touching_wall):
 		_sample = sample
 		_sample_height = height_sample
 		_sample_view = view
+		_touching_wall = touching_wall
 		_dirty = false
 		var cuts := _region.columns(feet, view, head_height, sprite_height)
+		var contact_cuts: Dictionary[Vector2i, int] = {}
+		if touching_wall:
+			contact_cuts = _region.contact_columns(feet, view, head_height)
+		contact_changed = contact_cuts != _contact_cuts
+		_contact_cuts = contact_cuts
+		for column in _contact_cuts:
+			cuts[column] = mini(cuts.get(column, UNCUT), _contact_cuts[column])
 		_retarget(cuts, Vector2i(floori(feet.x), floori(feet.z)))
 	if _animating:
 		_advance(delta)
-	elif layer_changed and _enabled and _construction_state.is_empty():
+	elif contact_changed:
+		_upload()
+	elif layer_changed and _enabled and not _construction_active:
 		prop_visibility_changed.emit()
 
 
@@ -101,9 +124,9 @@ func is_hidden(cell: Vector3i) -> bool:
 
 
 func prop_transparency(anchor: Vector3i) -> float:
-	if not _construction_state.is_empty():
-		if anchor.y > int(_construction_state[&"construction_cut"]):
-			return 1.0 - float(_construction_state[&"construction_opacity"])
+	if _construction_active:
+		if anchor.y > _construction_cut:
+			return 1.0 - _construction_opacity
 		return 0.0
 	if anchor.y <= _sample.y:
 		return 0.0
@@ -122,50 +145,62 @@ func update_construction(
 	var cut := player_cell.y + config.visible_layers_above
 	var view := _world.global_basis.inverse() * to_camera
 	var slope := Vector2(view.x, view.z) / view.y if view.y > 0.001 else Vector2.ZERO
-	var state: Dictionary[StringName, Variant] = {
-		&"construction_enabled": true,
-		&"construction_layer": float(player_cell.y),
-		&"construction_cut": float(cut),
-		&"construction_opacity": config.obstacle_opacity,
-		&"construction_style": config.transparency_style,
-		&"construction_reveal_front": config.reveal_same_layer_obstacles,
-		&"construction_slope": slope,
-		&"construction_player": Vector2(player_cell.x, player_cell.z),
-		&"construction_destination": Vector3(destination.x, destination.z, 1.0) if has_destination else Vector3.ZERO,
-	}
+	var player := Vector2(player_cell.x, player_cell.z)
+	var target := Vector3(destination.x, destination.z, 1.0) if has_destination else Vector3.ZERO
+	var enable := not _construction_active
+	var layer_changed := enable or _construction_layer != player_cell.y
+	var cut_changed := enable or _construction_cut != cut
+	var opacity_changed := enable or _construction_opacity != config.obstacle_opacity
+	var reveal_changed := enable or _construction_reveal_front != config.reveal_same_layer_obstacles
 	var chunk := VoxelChunkData.chunk_of(player_cell)
 	var radius := _world.horizontal_radius
 	var start := (Vector2i(chunk.x, chunk.z) - Vector2i.ONE * radius) * VoxelChunkData.SIZE
 	var bounds := Rect2i(start, Vector2i.ONE * (2 * radius + 1) * VoxelChunkData.SIZE)
-	var prop_cut_changed: bool = (
-		_construction_state.get(&"construction_cut") != state[&"construction_cut"]
-		or _construction_state.get(&"construction_opacity") != state[&"construction_opacity"]
-	)
-	var rebuild: bool = (
+	var rebuild := (
 		_construction_caps_dirty or bounds != _construction_bounds
-		or _construction_state.get(&"construction_layer") != state[&"construction_layer"]
-		or _construction_state.get(&"construction_cut") != state[&"construction_cut"]
-		or _construction_state.get(&"construction_reveal_front") != config.reveal_same_layer_obstacles
+		or layer_changed or cut_changed or reveal_changed
 	)
-	for parameter in state:
-		if _construction_state.get(parameter) == state[parameter]:
-			continue
-		for material: ShaderMaterial in _materials:
-			material.set_shader_parameter(parameter, state[parameter])
-	_construction_state = state
+	for material: ShaderMaterial in _materials:
+		if enable:
+			material.set_shader_parameter(&"construction_enabled", true)
+		if layer_changed:
+			material.set_shader_parameter(&"construction_layer", float(player_cell.y))
+		if cut_changed:
+			material.set_shader_parameter(&"construction_cut", float(cut))
+		if opacity_changed:
+			material.set_shader_parameter(&"construction_opacity", config.obstacle_opacity)
+		if enable or _construction_style != config.transparency_style:
+			material.set_shader_parameter(&"construction_style", config.transparency_style)
+		if reveal_changed:
+			material.set_shader_parameter(&"construction_reveal_front", config.reveal_same_layer_obstacles)
+		if enable or _construction_slope != slope:
+			material.set_shader_parameter(&"construction_slope", slope)
+		if enable or _construction_player != player:
+			material.set_shader_parameter(&"construction_player", player)
+		if enable or _construction_destination != target:
+			material.set_shader_parameter(&"construction_destination", target)
+	_construction_active = true
+	_construction_layer = player_cell.y
+	_construction_cut = cut
+	_construction_opacity = config.obstacle_opacity
+	_construction_style = config.transparency_style
+	_construction_reveal_front = config.reveal_same_layer_obstacles
+	_construction_slope = slope
+	_construction_player = player
+	_construction_destination = target
 	_update_blur_pass()
 	_construction_bounds = bounds
 	if rebuild:
 		_rebuild_construction_caps(player_cell.y, cut, config.reveal_same_layer_obstacles)
 		_construction_caps_dirty = false
-	if prop_cut_changed:
+	if cut_changed or opacity_changed:
 		prop_visibility_changed.emit()
 
 
 func clear_construction() -> bool:
-	if _construction_state.is_empty():
+	if not _construction_active:
 		return false
-	_construction_state.clear()
+	_construction_active = false
 	for material: ShaderMaterial in _materials:
 		material.set_shader_parameter(&"construction_enabled", false)
 	_update_blur_pass()
@@ -259,13 +294,15 @@ func _upload() -> void:
 			material.set_shader_parameter(&"cutaway_enabled", enable)
 		_update_blur_pass()
 	if enable:
-		_image.fill(Color(UNCUT, UNCUT, 1.0, 0.0))
+		_image.fill(Color(UNCUT, UNCUT, 1.0, UNCUT))
 		for column in _columns:
 			var state := _columns[column]
 			var texel := column - _origin
-			_image.set_pixelv(texel, Color(state.previous, state.current, smoothstep(0.0, 1.0, state.progress), 0.0))
+			var contact_height: int = _contact_cuts.get(column, UNCUT)
+			_image.set_pixelv(texel, Color(state.previous, state.current,
+				smoothstep(0.0, 1.0, state.progress), contact_height))
 		_texture.update(_image)
-	if (enable or toggled) and _construction_state.is_empty():
+	if (enable or toggled) and not _construction_active:
 		prop_visibility_changed.emit()
 
 
@@ -273,11 +310,10 @@ func _update_blur_pass() -> void:
 	if _blur_pass == null:
 		return
 	var show_blur := _enabled
-	if not _construction_state.is_empty():
-		var opacity: float = _construction_state[&"construction_opacity"]
+	if _construction_active:
 		show_blur = (
-			_construction_state[&"construction_style"] == ConstructionConfig.TransparencyStyle.SOFT_BLUR
-			and opacity > 0.0 and opacity < 1.0
+			_construction_style == ConstructionConfig.TransparencyStyle.SOFT_BLUR
+			and _construction_opacity > 0.0 and _construction_opacity < 1.0
 		)
 	var next: Material = _blur_pass if show_blur else null
 	if _terrain.next_pass != next:
@@ -285,7 +321,7 @@ func _update_blur_pass() -> void:
 
 
 func _rebuild_caps() -> void:
-	if not _construction_state.is_empty():
+	if _construction_active:
 		return
 	var faces: Dictionary[Vector4i, Vector2] = {}
 	for column in _columns:
@@ -375,10 +411,10 @@ func _chunk_changed(chunk: Vector3i) -> void:
 
 
 func _changes_construction_cap(bottom: int, top: int) -> bool:
-	if _construction_state.is_empty():
+	if not _construction_active:
 		return false
-	var cut := int(_construction_state[&"construction_cut"])
-	var layer := int(_construction_state[&"construction_layer"])
+	var cut := _construction_cut
+	var layer := _construction_layer
 	return (bottom <= cut + 1 and top >= cut) or (
-		_construction_state[&"construction_reveal_front"] and bottom <= layer and top >= layer - 1
+		_construction_reveal_front and bottom <= layer and top >= layer - 1
 	)

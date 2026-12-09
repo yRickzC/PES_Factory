@@ -10,6 +10,9 @@
 [sub_resource type="Resource" id="Visual"]
 script = ExtResource("2")
 scene = ExtResource("5")
+sprite_textures = Dictionary[NodePath, StringName]({
+NodePath("GroundShadow"): &"core:shadow"
+})
 
 [sub_resource type="CapsuleShape3D" id="Capsule"]
 radius = 0.42

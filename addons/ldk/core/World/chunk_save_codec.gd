@@ -15,7 +15,7 @@ static func encode(edits: Dictionary) -> Dictionary:
 	cells.sort()
 	for cell: int in cells:
 		var key: StringName = edits[cell]
-		var index := indices.get(key, 0)
+		var index: int = indices.get(key, 0)
 		if index == 0:
 			palette.append(key)
 			index = palette.size()

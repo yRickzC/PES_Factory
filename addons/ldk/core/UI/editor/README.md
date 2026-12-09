@@ -22,6 +22,8 @@ As propriedades são editadas nos próprios nós. Campos de texto são confirmad
 
 **Desfazer** e **Refazer** operam por bloco sobre edições, conexões e movimentos. Rascunhos e histórico ficam em memória até trocar de contexto, atualizar o catálogo ou fechar o editor. As posições da definição e dos componentes ativos ficam em `user://ldk/content_editor/graphs/`. Os fios são reconstruídos a partir dos campos do bloco.
 
+O grafo acompanha as definições de componentes por ID. A rotação e o grupo da raiz são comparados diretamente para atualizar seu nó quando preciso.
+
 ## Extensão
 
 - Instancie `content_editor.tscn` e adicione-o à árvore do editor. Depois de `ready`, registre cada contexto com `register_context(context)`. Crie os objetos pelo script `content_editor_context.gd` e forneça um ID estável, título e pastas iniciais.

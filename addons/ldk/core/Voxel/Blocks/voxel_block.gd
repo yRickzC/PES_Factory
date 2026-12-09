@@ -21,6 +21,10 @@ extends Resource
 @export_group("Interação e conexões")
 ## Componente opcional que define como o bloco reage a eventos do mundo.
 @export var behavior: VoxelBlockBehavior
+## Habilita a rotação deste bloco em tempo de jogo.
+@export var rotatable: Rotatable
+## Transporta itens horizontalmente. Requer um modelo visual opaco orientado para +Z.
+@export var conveyor: VoxelConveyor
 ## Blocos vizinhos com o mesmo grupo podem se conectar pelos lados. Vazio desativa a conexão automática.
 @export var connection_group: StringName
 
@@ -50,6 +54,8 @@ static func geometry_issue(definition: VoxelBlock) -> String:
 	if definition == null:
 		return "A definição do bloco está ausente."
 	var visual := bake_geometry(definition.geometry)
+	if definition.conveyor != null and (visual == null or visual.cube or visual.model == null or visual.material_slot != 0):
+		return "O componente Conveyor requer um modelo visual opaco."
 	var collider := definition.collision
 	if definition.geometry != null and visual == null:
 		return "O componente visual precisa fornecer uma VoxelGeometry. Scripts personalizados precisam de @tool no editor."

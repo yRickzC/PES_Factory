@@ -162,34 +162,79 @@ func remove(slot: int, amount: int) -> int:
 	return removed
 
 
+func can_move(source: int, target: int, amount := -1) -> bool:
+	return _movable_amount(source, target, amount) > 0
+
+
 ## Move uma pilha ou parte dela. Pilhas de tipos distintos só podem ser trocadas inteiras.
 func move(source: int, target: int, amount := -1) -> int:
-	var item := item_at(source)
-	if item == null or not _has_slot(target) or source == target:
-		return 0
-	var count := _counts[source]
-	var moved := count if amount == -1 else clampi(amount, 0, count)
+	var moved := _movable_amount(source, target, amount)
 	if moved == 0:
 		return 0
+	var item := _items[source]
 	var other := _items[target]
-	if other != null and other.id != item.id:
-		if moved != count:
-			return 0
+	if other != null and not _same_item(item, other):
 		_items[source] = other
 		_counts[source] = _counts[target]
 		_items[target] = item
-		_counts[target] = count
+		_counts[target] = moved
 	else:
-		var limit := item.stack_limit if other == null else other.stack_limit
-		moved = mini(moved, maxi(limit - _counts[target], 0))
-		if moved == 0:
-			return 0
 		if other == null:
 			_items[target] = item
 		_counts[target] += moved
 		_decrease(source, moved)
 	changed.emit()
 	return moved
+
+
+func _movable_amount(source: int, target: int, amount: int) -> int:
+	var item := item_at(source)
+	if item == null or not _has_slot(target) or source == target:
+		return 0
+	var count := _counts[source]
+	var requested := count if amount == -1 else clampi(amount, 0, count)
+	var other := _items[target]
+	if other != null and not _same_item(item, other):
+		return requested if requested == count else 0
+	var limit := item.stack_limit if other == null else other.stack_limit
+	return mini(requested, maxi(limit - _counts[target], 0))
+
+
+func _same_item(first: InventoryItem, second: InventoryItem) -> bool:
+	return ContentRegistry.normalize_id(first.id) == ContentRegistry.normalize_id(second.id)
+
+
+func can_insert_at(slot: int, item: InventoryItem) -> bool:
+	if not _has_slot(slot) or item == null:
+		return false
+	var current := item_at(slot)
+	if current == null:
+		return item.stack_limit > 0
+	return _same_item(current, item) and count_at(slot) < current.stack_limit
+
+
+## Insere uma unidade num slot específico, preservando o limite da pilha.
+func insert_at(slot: int, item: InventoryItem) -> bool:
+	if not can_insert_at(slot, item):
+		return false
+	if _items[slot] == null:
+		_items[slot] = item
+	_counts[slot] += 1
+	changed.emit()
+	return true
+
+
+func can_replace_unit_at(slot: int, expected: InventoryItem, replacement: InventoryItem) -> bool:
+	return (expected != null and replacement != null and replacement != expected
+		and replacement.stack_limit > 0 and item_at(slot) == expected and count_at(slot) == 1)
+
+
+func replace_unit_at(slot: int, expected: InventoryItem, replacement: InventoryItem) -> bool:
+	if not can_replace_unit_at(slot, expected, replacement):
+		return false
+	_items[slot] = replacement
+	changed.emit()
+	return true
 
 
 func _decrease(slot: int, amount: int) -> void:
